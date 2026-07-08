@@ -48,6 +48,10 @@ class Video(BaseModel):
     created_at: datetime
     posted_at: Optional[datetime]
     postiz_post_id: Optional[str]
+    failure_reason: Optional[str] = None
+    failed_stage: Optional[str] = None
+    attempts: Optional[int] = 0
+    content_hash: Optional[str] = None
 
     class Config:
         from_attributes = True

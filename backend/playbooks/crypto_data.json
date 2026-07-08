@@ -1,0 +1,50 @@
+{
+  "name": "Crypto On-Chain Analytics — Outreach",
+  "project_type": "hybrid",
+  "video_niche": "crypto_data blockchain on-chain analytics",
+  "target_platforms": "x,linkedin,youtube,tiktok",
+  "daily_email_volume": 200,
+  "sending_window_start": "09:00",
+  "sending_window_end": "18:00",
+  "physical_address": "",
+  "campaign_prompt": "Find crypto/web3 businesses and founders who need on-chain data analysis and dashboards: projects that recently raised funding, teams hiring data/analytics/on-chain roles, DeFi protocols, crypto funds, and token projects. Prioritize teams that clearly have budget and a need for treasury, token-holder, or protocol analytics. Capture full name, role/company, and any public contact email.",
+  "us_domain_allowlist": "cryptocurrencyjobs.co,web3.career,cryptojobslist.com,remote3.co,wellfound.com,defillama.com,cryptorank.io,messari.io,dune.com,gitcoin.co",
+  "video_hooks": [
+    "This wallet moved $2M right before the dump.",
+    "Where protocol {X}'s treasury actually sits.",
+    "Your investors keep asking for metrics you can't produce.",
+    "I read this project's on-chain data so you don't have to."
+  ],
+  "email_templates": [
+    {
+      "email_number": 1,
+      "subject": "Quick on-chain question about {context}",
+      "body": "Hi {name},\n\nI was digging through on-chain data related to {context} and a couple of things stood out — the kind of numbers investors tend to ask about.\n\nI build on-chain dashboards and analytics for crypto teams: treasury tracking, token flows, and holder behavior — the metrics that are painful to pull by hand.\n\nWant me to put together a free 3-metric mini-audit for your project?{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 2,
+      "subject": "The metrics your investors keep asking for",
+      "body": "Hi {name},\n\nMost early teams get the same investor questions: who's holding, who's selling, and how the treasury tracks against runway. Answering those by hand every month is a grind.\n\nThat's exactly what I set up — a live dashboard so those answers are one link away instead of a weekend of spreadsheets.\n\nHappy to show you what that looks like for {context}.{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 3,
+      "subject": "\"We'll build it in-house\" — about {context}",
+      "body": "Hi {name},\n\nTotally fair to want analytics in-house. The catch is usually time: your engineers are shipping product, not maintaining dashboards, and the reporting slips.\n\nI slot in as the analytics layer so your team stays focused — and I hand everything over cleanly if you bring it in-house later.\n\nWorth a quick look for {context}?{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 4,
+      "subject": "What a 2-week analytics sprint looks like",
+      "body": "Hi {name},\n\nWhen a retainer isn't the right first step, we start with a 2-week sprint: I scope the metrics that matter, build the dashboards, and deliver something your investors can actually see.\n\nLow risk, fixed scope, and you keep everything.\n\nWant the one-page breakdown for {context}?{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 5,
+      "subject": "A couple of sprint slots open this month",
+      "body": "Hi {name},\n\nQuick heads up — I keep the analytics sprints limited so each one gets real attention, and I have a couple of slots left this month.\n\nIf getting your on-chain metrics investor-ready has been on the list, this is an easy way to start.{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 6,
+      "subject": "Should I close your file?",
+      "body": "Hi {name},\n\nThis is my last note about on-chain analytics for {context}.\n\nI've shared the mini-audit idea, the dashboards, and the sprint. If it's useful, I'd love to help. If not, no problem — I won't keep emailing.\n\nEither way, wishing you a strong quarter.{booking_line}\n\n{from_name}"
+    }
+  ]
+}

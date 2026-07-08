@@ -2,14 +2,12 @@ import React, { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { projectsAPI, videosAPI, socialAPI } from '../services/api'
 import {
-  ArrowLeft, Video, Play, Loader, CheckCircle, AlertCircle, Clock,
-  Link2, Unlink, Plus, Trash2
+  ArrowLeft, Video, Play, Loader, CheckCircle, AlertCircle, Clock, Send, X,
+  Activity, FlaskConical
 } from 'lucide-react'
 
 const STATUS_ICONS = { draft: Clock, captioned: Loader, rendered: CheckCircle, posted: CheckCircle, failed: AlertCircle }
 const STATUS_COLORS = { draft: 'text-gray-500', captioned: 'text-blue-500', rendered: 'text-green-500', posted: 'text-green-600', failed: 'text-red-500' }
-const PLATFORM_NAMES = { tiktok: 'TikTok', instagram: 'Instagram', youtube: 'YouTube', facebook: 'Facebook' }
-const PLATFORM_COLORS = { tiktok: 'bg-black text-white', instagram: 'bg-pink-600 text-white', youtube: 'bg-red-600 text-white', facebook: 'bg-blue-600 text-white' }
 
 export default function VideoProjectDetails() {
   const { id } = useParams()
@@ -17,30 +15,45 @@ export default function VideoProjectDetails() {
   const [project, setProject] = useState(null)
   const [videos, setVideos] = useState([])
   const [topics, setTopics] = useState([])
-  const [socialAccounts, setSocialAccounts] = useState([])
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
-  const [showConnect, setShowConnect] = useState(false)
-  const [connectForm, setConnectForm] = useState({ platform: 'tiktok', account_name: '', account_id: '', access_token: '' })
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState(null)
+  const [health, setHealth] = useState(null)
+  const [sampling, setSampling] = useState(false)
+  const [sampleResult, setSampleResult] = useState(null)
 
   useEffect(() => { loadData() }, [id])
 
   const loadData = async () => {
     try {
-      const [projRes, vidRes, topicRes, socRes] = await Promise.all([
+      const [projRes, vidRes, topicRes, healthRes] = await Promise.all([
         projectsAPI.get(id),
         videosAPI.list(id).catch(() => ({ data: [] })),
         videosAPI.getUnusedTopics(id).catch(() => ({ data: [] })),
-        socialAPI.getAccounts(id).catch(() => ({ data: [] })),
+        videosAPI.health().catch(() => ({ data: null })),
       ])
       setProject(projRes.data)
       setVideos(vidRes.data || [])
       setTopics(topicRes.data || [])
-      setSocialAccounts(socRes.data || [])
+      setHealth(healthRes.data)
     } catch (error) {
       console.error('Error loading video project:', error)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleRenderSample = async () => {
+    setSampling(true)
+    setSampleResult(null)
+    try {
+      const res = await videosAPI.renderSample(id, false)
+      setSampleResult({ ok: res.data.success, data: res.data })
+    } catch (error) {
+      setSampleResult({ ok: false, error: error.response?.data?.detail || 'Sample render failed', data: error.response?.data })
+    } finally {
+      setSampling(false)
     }
   }
 
@@ -57,36 +70,21 @@ export default function VideoProjectDetails() {
     }
   }
 
-  const handleConnect = async (e) => {
-    e.preventDefault()
+  const handleTestPost = async (videoId) => {
+    setTesting(true)
+    setTestResult(null)
     try {
-      await socialAPI.connect(id, { ...connectForm, project_id: id })
-      setShowConnect(false)
-      setConnectForm({ platform: 'tiktok', account_name: '', account_id: '', access_token: '' })
-      const res = await socialAPI.getAccounts(id)
-      setSocialAccounts(res.data)
+      const res = await socialAPI.testPost(id, videoId)
+      setTestResult({ ok: res.data.posted, data: res.data })
+      loadData()
     } catch (error) {
-      alert('Failed to connect account.')
-    }
-  }
-
-  const handleDisconnect = async (accountId) => {
-    if (!window.confirm('Disconnect this social account?')) return
-    try {
-      await socialAPI.disconnect(id, accountId)
-      const res = await socialAPI.getAccounts(id)
-      setSocialAccounts(res.data)
-    } catch (error) {
-      alert('Failed to disconnect.')
-    }
-  }
-
-  const handlePostVideo = async (videoId) => {
-    try {
-      await socialAPI.post(id, videoId)
-      alert('Posting started.')
-    } catch (error) {
-      alert('Failed to post.')
+      setTestResult({
+        ok: false,
+        error: error.response?.data?.detail || 'Test post failed',
+        data: error.response?.data,
+      })
+    } finally {
+      setTesting(false)
     }
   }
 
@@ -110,15 +108,61 @@ export default function VideoProjectDetails() {
             <p className="text-gray-500">{project.video_niche || 'No niche set'}</p>
           </div>
         </div>
-        <button onClick={handleGenerate} disabled={generating}
-          className="flex items-center gap-2 bg-purple-600 text-white px-6 py-3 rounded-lg hover:bg-purple-700 disabled:opacity-50 text-lg font-medium">
-          {generating ? <Loader className="animate-spin" size={20} /> : <Play size={20} />}
-          {generating ? 'Starting...' : 'Run Pipeline'}
-        </button>
+        <div className="flex items-center gap-3">
+          <button onClick={handleRenderSample} disabled={sampling}
+            className="flex items-center gap-2 border border-gray-300 text-gray-700 px-4 py-3 rounded-lg hover:bg-gray-50 disabled:opacity-50 font-medium"
+            title="Render one sample video end-to-end to prove the pipeline works">
+            {sampling ? <Loader className="animate-spin" size={20} /> : <FlaskConical size={20} />}
+            {sampling ? 'Rendering…' : 'Render Sample'}
+          </button>
+          <button onClick={() => handleTestPost()} disabled={testing}
+            className="flex items-center gap-2 border border-purple-600 text-purple-700 px-4 py-3 rounded-lg hover:bg-purple-50 disabled:opacity-50 font-medium"
+            title="Send the latest rendered video through Postiz to verify the integration">
+            {testing ? <Loader className="animate-spin" size={20} /> : <Send size={20} />}
+            {testing ? 'Testing…' : 'Test Postiz'}
+          </button>
+          <button onClick={handleGenerate} disabled={generating}
+            className="flex items-center gap-2 bg-purple-600 text-white px-6 py-3 rounded-lg hover:bg-purple-700 disabled:opacity-50 text-lg font-medium">
+            {generating ? <Loader className="animate-spin" size={20} /> : <Play size={20} />}
+            {generating ? 'Starting...' : 'Run Pipeline'}
+          </button>
+        </div>
       </div>
 
+      {/* Postiz test-post result */}
+      {testResult && (
+        <div className={`mb-6 rounded-lg border p-4 ${testResult.ok ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}`}>
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-start gap-2">
+              {testResult.ok
+                ? <CheckCircle size={18} className="text-green-600 mt-0.5" />
+                : <AlertCircle size={18} className="text-red-600 mt-0.5" />}
+              <div className="text-sm">
+                <p className={`font-semibold ${testResult.ok ? 'text-green-800' : 'text-red-800'}`}>
+                  {testResult.ok ? 'Postiz test post succeeded' : 'Postiz test post failed'}
+                </p>
+                {testResult.ok ? (
+                  <p className="text-green-700 mt-1">
+                    Post id: <code className="bg-white px-1 rounded">{testResult.data.postiz_post_id || 'n/a'}</code>
+                    {testResult.data.hint && <span className="block text-green-600 mt-1">{testResult.data.hint}</span>}
+                  </p>
+                ) : (
+                  <p className="text-red-700 mt-1">{testResult.error}</p>
+                )}
+                <pre className="mt-2 text-xs bg-white/70 rounded p-2 overflow-x-auto max-h-40">
+                  {JSON.stringify(testResult.data?.results ?? testResult.data, null, 2)}
+                </pre>
+              </div>
+            </div>
+            <button onClick={() => setTestResult(null)} className="text-gray-400 hover:text-gray-600">
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mb-8">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
         <div className="bg-white p-4 rounded-lg shadow">
           <h3 className="text-gray-500 text-sm">Total Videos</h3>
           <p className="text-2xl font-bold">{videos.length}</p>
@@ -132,52 +176,62 @@ export default function VideoProjectDetails() {
           <p className="text-2xl font-bold text-green-600">{postedCount}</p>
         </div>
         <div className="bg-white p-4 rounded-lg shadow">
-          <h3 className="text-gray-500 text-sm">Connected Accounts</h3>
-          <p className="text-2xl font-bold text-purple-600">{socialAccounts.length}</p>
-        </div>
-        <div className="bg-white p-4 rounded-lg shadow">
           <h3 className="text-gray-500 text-sm">Available Topics</h3>
           <p className="text-2xl font-bold">{topics.length}</p>
         </div>
       </div>
 
-      {/* Social Accounts Section */}
-      <div className="bg-white rounded-lg shadow mb-6">
-        <div className="p-4 border-b flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Link2 size={18} className="text-purple-600" />
-            <h2 className="text-lg font-semibold">Social Accounts</h2>
+      {/* Sample render result */}
+      {sampleResult && (
+        <div className={`mb-6 rounded-lg border p-4 ${sampleResult.ok ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}`}>
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-start gap-2 text-sm">
+              {sampleResult.ok ? <CheckCircle size={18} className="text-green-600 mt-0.5" /> : <AlertCircle size={18} className="text-red-600 mt-0.5" />}
+              <div>
+                <p className={`font-semibold ${sampleResult.ok ? 'text-green-800' : 'text-red-800'}`}>
+                  {sampleResult.ok ? 'Sample video rendered successfully' : 'Sample render failed'}
+                </p>
+                {!sampleResult.ok && <p className="text-red-700 mt-1">{sampleResult.data?.error || sampleResult.error}</p>}
+                <pre className="mt-2 text-xs bg-white/70 rounded p-2 overflow-x-auto max-h-48">
+                  {JSON.stringify({ steps: sampleResult.data?.steps, validation: sampleResult.data?.validation, readiness: sampleResult.data?.readiness?.missing_required }, null, 2)}
+                </pre>
+              </div>
+            </div>
+            <button onClick={() => setSampleResult(null)} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
           </div>
-          <button onClick={() => setShowConnect(true)}
-            className="flex items-center gap-1 text-sm bg-purple-600 text-white px-3 py-1.5 rounded hover:bg-purple-700">
-            <Plus size={16} /> Connect Account
-          </button>
         </div>
-        <div className="divide-y">
-          {socialAccounts.map(acct => (
-            <div key={acct.id} className="p-4 flex items-center justify-between hover:bg-gray-50">
-              <div className="flex items-center gap-3">
-                <span className={`px-2 py-0.5 rounded text-xs font-medium ${PLATFORM_COLORS[acct.platform] || 'bg-gray-100'}`}>
-                  {PLATFORM_NAMES[acct.platform] || acct.platform}
-                </span>
-                <span className="font-medium">{acct.account_name || acct.account_id || acct.platform}</span>
-                <span className="text-xs text-green-600 flex items-center gap-1">
-                  <CheckCircle size={12} /> Connected
+      )}
+
+      {/* Engine Health panel */}
+      {health && (
+        <div className="bg-white border rounded-lg p-4 mb-6">
+          <div className="flex items-center gap-2 mb-3">
+            <Activity size={18} className="text-purple-600" />
+            <h2 className="text-lg font-semibold">Engine Health</h2>
+            <span className={`ml-2 text-xs px-2 py-0.5 rounded ${health.can_render ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+              {health.can_render ? 'Can render' : 'Cannot render'}
+            </span>
+            <span className={`text-xs px-2 py-0.5 rounded ${health.can_post ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>
+              {health.can_post ? 'Can post' : 'Posting off'}
+            </span>
+          </div>
+          {health.missing_required?.length > 0 && (
+            <p className="text-sm text-red-700 mb-3">Missing required: {health.missing_required.join(', ')}</p>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-1 text-sm">
+            {Object.entries(health.checks || {}).map(([name, c]) => (
+              <div key={name} className="flex items-start gap-2">
+                <span className={`mt-1 w-2 h-2 rounded-full flex-shrink-0 ${c.ok ? 'bg-green-500' : (c.required ? 'bg-red-500' : 'bg-yellow-400')}`} />
+                <span className="text-gray-700">
+                  <span className="font-medium">{name}</span>
+                  {c.required && !c.ok && <span className="text-red-600"> (required)</span>}
+                  <span className="text-gray-400"> — {c.detail}</span>
                 </span>
               </div>
-              <button onClick={() => handleDisconnect(acct.id)}
-                className="p-1.5 text-gray-400 hover:text-red-600 rounded">
-                <Trash2 size={16} />
-              </button>
-            </div>
-          ))}
-          {socialAccounts.length === 0 && (
-            <div className="p-6 text-center text-gray-500 text-sm">
-              No social accounts connected. Connect TikTok, Instagram, or YouTube so the pipeline can post videos.
-            </div>
-          )}
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Videos List */}
@@ -199,15 +253,21 @@ export default function VideoProjectDetails() {
                           <span className={`flex items-center gap-1 ${statusColor}`}>
                             <StatusIcon size={14} /> {video.status}
                           </span>
-                          {video.duration_seconds && <span>{video.duration_seconds}s</span>}
+                          {video.duration_seconds ? <span>{video.duration_seconds}s</span> : null}
                           {video.created_at && <span>{new Date(video.created_at).toLocaleDateString()}</span>}
                         </div>
+                        {video.status === 'failed' && video.failure_reason && (
+                          <p className="mt-1 text-xs text-red-600">
+                            Failed at <span className="font-medium">{video.failed_stage || 'unknown'}</span>: {video.failure_reason}
+                          </p>
+                        )}
                       </div>
                       <div className="flex items-center gap-2">
-                        {video.status === 'rendered' && socialAccounts.length > 0 && (
-                          <button onClick={() => handlePostVideo(video.id)}
-                            className="text-xs bg-green-600 text-white px-2 py-1 rounded hover:bg-green-700">
-                            Post Now
+                        {(video.status === 'rendered' || video.status === 'posted') && video.video_path && (
+                          <button onClick={() => handleTestPost(video.id)} disabled={testing}
+                            className="text-xs border border-purple-600 text-purple-700 px-2 py-1 rounded hover:bg-purple-50 disabled:opacity-50 flex items-center gap-1"
+                            title="Send this video through Postiz">
+                            <Send size={12} /> Test Postiz
                           </button>
                         )}
                         {video.status === 'posted' && <span className="text-xs text-green-600">Posted</span>}
@@ -248,57 +308,6 @@ export default function VideoProjectDetails() {
           </div>
         </div>
       </div>
-
-      {/* Connect Account Modal */}
-      {showConnect && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl p-8 w-full max-w-md mx-4">
-            <h2 className="text-xl font-semibold mb-6">Connect Social Account</h2>
-            <form onSubmit={handleConnect}>
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Platform</label>
-                  <select value={connectForm.platform}
-                    onChange={(e) => setConnectForm({ ...connectForm, platform: e.target.value })}
-                    className="w-full border rounded-lg px-3 py-2">
-                    <option value="tiktok">TikTok</option>
-                    <option value="instagram">Instagram</option>
-                    <option value="youtube">YouTube</option>
-                    <option value="facebook">Facebook</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Account Label</label>
-                  <input type="text" required value={connectForm.account_name}
-                    onChange={(e) => setConnectForm({ ...connectForm, account_name: e.target.value })}
-                    className="w-full border rounded-lg px-3 py-2" placeholder="e.g. My TikTok Account" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Username / Email</label>
-                  <input type="text" required value={connectForm.account_id}
-                    onChange={(e) => setConnectForm({ ...connectForm, account_id: e.target.value })}
-                    className="w-full border rounded-lg px-3 py-2" placeholder="your@email.com or @username" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
-                  <input type="password" required value={connectForm.access_token}
-                    onChange={(e) => setConnectForm({ ...connectForm, access_token: e.target.value })}
-                    className="w-full border rounded-lg px-3 py-2" placeholder="Your platform password" />
-                </div>
-              </div>
-              <div className="flex justify-end gap-3 mt-6">
-                <button type="button" onClick={() => setShowConnect(false)}
-                  className="px-4 py-2 text-gray-600 hover:text-gray-800">Cancel</button>
-                <button type="submit"
-                  className="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700">Connect</button>
-              </div>
-            </form>
-            <p className="mt-4 text-xs text-gray-400">
-              Your credentials are stored encrypted per project. The system logs in and saves your session, so you only enter your password once per account.
-            </p>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

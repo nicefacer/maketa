@@ -1,33 +1,64 @@
 """
 Tracking, unsubscribe, and webhook endpoints
 """
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Depends
+from fastapi.responses import Response, RedirectResponse, HTMLResponse
 from typing import Dict
+from urllib.parse import unquote
 import uuid
 from app.core.database import db
+from app.core.config import settings
 from app.services.compliance_service import ComplianceManager
+from app.api.auth import get_current_user
 
 router = APIRouter(tags=["tracking"])
 
 
+def _verify_webhook(request: Request):
+    """If a WEBHOOK_SECRET is configured, require it on inbound provider webhooks."""
+    if not settings.WEBHOOK_SECRET:
+        return
+    provided = request.query_params.get("secret") or request.headers.get("X-Webhook-Secret")
+    if provided != settings.WEBHOOK_SECRET:
+        raise HTTPException(status_code=401, detail="Invalid webhook secret")
+
+
 @router.get("/track/open/{lead_id}")
 async def track_open(lead_id: uuid.UUID):
-    """Tracking pixel - 1x1 transparent GIF"""
-    from app.services.lead_service import LeadService
+    """Tracking pixel - marks the lead's most recent email as opened."""
     try:
-        lead = await db.fetchrow("SELECT project_id FROM leads WHERE id = $1", lead_id)
-        if lead:
-            await db.execute(
-                """UPDATE email_logs SET opened = true, opened_at = NOW()
-                   WHERE lead_id = $1 AND opened = false""",
-                lead_id
-            )
+        await db.execute(
+            """UPDATE email_logs SET opened = true, opened_at = NOW()
+               WHERE id = (
+                   SELECT id FROM email_logs WHERE lead_id = $1 AND opened = false
+                   ORDER BY sent_at DESC LIMIT 1
+               )""",
+            lead_id
+        )
     except Exception:
         pass
-    # Return 1x1 transparent GIF
     gif = b'\x47\x49\x46\x38\x39\x61\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00\x21\xf9\x04\x00\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b'
-    from fastapi.responses import Response
     return Response(content=gif, media_type="image/gif")
+
+
+@router.get("/track/click/{lead_id}")
+async def track_click(lead_id: uuid.UUID, u: str = ""):
+    """Record a link click on the lead's most recent email, then redirect."""
+    target = unquote(u) if u else None
+    if not target or not target.startswith(("http://", "https://")):
+        target = "https://example.com"
+    try:
+        await db.execute(
+            """UPDATE email_logs SET clicked = true, clicked_at = NOW(), clicked_link = $2
+               WHERE id = (
+                   SELECT id FROM email_logs WHERE lead_id = $1
+                   ORDER BY sent_at DESC LIMIT 1
+               )""",
+            lead_id, target
+        )
+    except Exception:
+        pass
+    return RedirectResponse(url=target, status_code=302)
 
 
 @router.get("/unsubscribe/{lead_id}")
@@ -62,6 +93,7 @@ async def unsubscribe_page(lead_id: uuid.UUID):
 @router.post("/webhooks/bounce")
 async def handle_bounce(request: Request):
     """Handle bounce notification from email provider"""
+    _verify_webhook(request)
     try:
         data = await request.json()
         email = data.get("email", data.get("bounce", {}).get("email", ""))
@@ -86,26 +118,38 @@ async def handle_bounce(request: Request):
         return {"status": "error"}
 
 
-@router.post("/webhooks/click")
-async def handle_click(request: Request):
-    """Handle link click tracking"""
+@router.post("/webhooks/purchase")
+async def handle_purchase(request: Request):
+    """Mark a lead converted when a purchase webhook (e.g. Whop) fires.
+
+    Stops the sequence and records revenue attribution. Accepts either a flat
+    {"email": ...} body or a nested provider payload.
+    """
+    _verify_webhook(request)
     try:
         data = await request.json()
-        lead_id = data.get("lead_id")
-        link = data.get("link", "")
-        if lead_id:
+        email = (
+            data.get("email")
+            or data.get("customer", {}).get("email")
+            or data.get("data", {}).get("email")
+            or ""
+        ).strip().lower()
+        if not email:
+            return {"status": "ignored", "reason": "no email"}
+
+        lead = await db.fetchrow("SELECT id FROM leads WHERE lower(email) = $1 ORDER BY created_at DESC LIMIT 1", email)
+        if lead:
             await db.execute(
-                """UPDATE email_logs SET clicked = true, clicked_at = NOW(), clicked_link = $1
-                   WHERE lead_id = $2 AND clicked = false""",
-                link, uuid.UUID(lead_id)
+                "UPDATE leads SET status = 'converted', converted_at = NOW() WHERE id = $1",
+                lead['id']
             )
-        return {"status": "ok"}
+        return {"status": "ok", "matched": bool(lead)}
     except Exception as e:
-        print(f"[webhook] Click error: {e}")
+        print(f"[webhook] Purchase error: {e}")
         return {"status": "error"}
 
 
-@router.get("/api/projects/{project_id}/email-logs")
+@router.get("/api/projects/{project_id}/email-logs", dependencies=[Depends(get_current_user)])
 async def get_email_logs(project_id: uuid.UUID, limit: int = 100, offset: int = 0):
     """Get email logs for a project"""
     rows = await db.fetch(
@@ -120,7 +164,7 @@ async def get_email_logs(project_id: uuid.UUID, limit: int = 100, offset: int = 
     return [dict(r) for r in rows]
 
 
-@router.get("/api/projects/{project_id}/error-logs")
+@router.get("/api/projects/{project_id}/error-logs", dependencies=[Depends(get_current_user)])
 async def get_error_logs(project_id: uuid.UUID, severity: str = None, limit: int = 100):
     """Get error logs for a project"""
     if severity:
@@ -140,8 +184,21 @@ async def get_error_logs(project_id: uuid.UUID, severity: str = None, limit: int
     return [dict(r) for r in rows]
 
 
-@router.get("/api/suppression-list")
+@router.get("/api/suppression-list", dependencies=[Depends(get_current_user)])
 async def get_suppression_list():
     """Get global suppression list"""
     rows = await db.fetch("SELECT * FROM suppression_list ORDER BY added_at DESC")
     return [dict(r) for r in rows]
+
+
+@router.put("/api/error-logs/{error_id}/resolve", dependencies=[Depends(get_current_user)])
+async def resolve_error(error_id: uuid.UUID, request: Request):
+    """Mark an error log resolved (used by the Error Log viewer)."""
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    from app.services.error_service import ErrorHandler
+    await ErrorHandler().resolve_error(error_id, body.get("resolution_notes", ""))
+    return {"status": "resolved"}

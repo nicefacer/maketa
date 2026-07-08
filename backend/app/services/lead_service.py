@@ -8,58 +8,39 @@ from app.services.lead_enricher import LeadEnricher
 
 class LeadService:
     @staticmethod
-    async def create_lead(project_id: uuid.UUID, lead_data: dict, enrich: bool = True) -> Optional[Lead]:
-        """Create a new lead with optional enrichment"""
-        # Enrich lead with company info and domain reputation
+    async def create_lead(project_id: uuid.UUID, lead_data: dict, enrich: bool = True,
+                          verify: bool = True) -> Optional[Lead]:
+        """Create a lead with enrichment + email verification.
+
+        Verification sets `validated`, which the send loop requires. Global
+        suppression is honored so unsubscribed addresses are never re-added.
+        """
+        from app.services.compliance_service import ComplianceManager
+        from app.services.email_verifier import verify_email
+
+        email = (lead_data.get('email') or '').strip().lower()
+        if not email:
+            return None
+
+        # Never re-add a globally suppressed / unsubscribed address
+        if await ComplianceManager.is_suppressed(email):
+            return None
+
+        lead_data['email'] = email
         if enrich:
             enricher = LeadEnricher()
             lead_data = await enricher.enrich(lead_data)
 
+        validated = True
+        validation_score = None
+        verification_detail = None
+        if verify:
+            result = await verify_email(email)
+            validated = bool(result.get('valid', False))
+            validation_score = result.get('score')
+            verification_detail = result.get('reason') or result.get('warning')
+
         score = await score_lead(lead_data, project_id)
-        query = """
-            INSERT INTO leads (project_id, name, email, source_url, source_type,
-                              context, score, status, company, company_domain,
-                              company_size, company_industry, domain_reputation,
-                              enriched_title)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-            RETURNING *
-        """
-        try:
-            row = await db.fetchrow(
-                query,
-                project_id,
-                lead_data.get('name'),
-                lead_data.get('email'),
-                lead_data.get('source_url', ''),
-                lead_data.get('source_type', ''),
-                lead_data.get('context'),
-                score,
-                LeadStatus.new.value,
-                lead_data.get('company', ''),
-                lead_data.get('company_domain', ''),
-                lead_data.get('company_size', 'unknown'),
-                lead_data.get('company_industry', ''),
-                lead_data.get('domain_reputation', 50),
-                lead_data.get('enriched_title', ''),
-            )
-            return Lead(**dict(row))
-        except Exception as e:
-            print(f"[lead_service] Failed to create lead: {e}")
-            return None
-
-    @staticmethod
-    async def create_lead_with_verification(project_id: uuid.UUID, lead_data: dict) -> Lead:
-        from app.services.email_verifier import verify_email
-        enricher = LeadEnricher()
-        lead_data = await enricher.enrich(lead_data)
-
-        email = lead_data.get('email', '')
-        verification = await verify_email(email)
-        score = await score_lead(lead_data, project_id)
-        validated = verification.get("valid", True)
-        validation_score = verification.get("score", 0)
-        verification_detail = verification.get("reason") or verification.get("warning")
-
         query = """
             INSERT INTO leads (project_id, name, email, source_url, source_type,
                               context, score, status, validated, validation_score,
@@ -67,29 +48,34 @@ class LeadService:
                               company_size, company_industry, domain_reputation,
                               enriched_title)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+            ON CONFLICT (project_id, email) DO NOTHING
             RETURNING *
         """
-        row = await db.fetchrow(
-            query,
-            project_id,
-            lead_data.get('name'),
-            email,
-            lead_data.get('source_url', ''),
-            lead_data.get('source_type', ''),
-            lead_data.get('context'),
-            score,
-            LeadStatus.new.value,
-            validated,
-            validation_score,
-            verification_detail,
-            lead_data.get('company', ''),
-            lead_data.get('company_domain', ''),
-            lead_data.get('company_size', 'unknown'),
-            lead_data.get('company_industry', ''),
-            lead_data.get('domain_reputation', 50),
-            lead_data.get('enriched_title', ''),
-        )
-        return Lead(**dict(row))
+        try:
+            row = await db.fetchrow(
+                query,
+                project_id,
+                lead_data.get('name') or 'Unknown',
+                email,
+                lead_data.get('source_url', ''),
+                lead_data.get('source_type', ''),
+                lead_data.get('context'),
+                score,
+                LeadStatus.new.value,
+                validated,
+                validation_score,
+                verification_detail,
+                lead_data.get('company', ''),
+                lead_data.get('company_domain', ''),
+                lead_data.get('company_size', 'unknown'),
+                lead_data.get('company_industry', ''),
+                lead_data.get('domain_reputation', 50),
+                lead_data.get('enriched_title', ''),
+            )
+            return Lead(**dict(row)) if row else None
+        except Exception as e:
+            print(f"[lead_service] Failed to create lead: {e}")
+            return None
 
     @staticmethod
     async def get_by_project(project_id: uuid.UUID) -> List[Lead]:

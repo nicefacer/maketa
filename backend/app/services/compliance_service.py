@@ -45,9 +45,13 @@ class ComplianceManager:
 
     @staticmethod
     async def get_compliance_footer(project: dict, unsubscribe_url: str) -> str:
-        """CAN-SPAM compliant footer using per-project address"""
+        """CAN-SPAM compliant footer using the project's real physical address.
+
+        Callers must not invoke this without a physical address — EmailSender
+        blocks sends when it is missing rather than shipping a fake one.
+        """
         business_name = project.get('name', 'Our Business')
-        address = project.get('physical_address') or "123 Business St, City, State 12345"
+        address = (project.get('physical_address') or '').strip()
 
         footer = f"""
         <br><br>
@@ -60,9 +64,8 @@ class ComplianceManager:
             {address}
           </td></tr>
           <tr><td>
+            You are receiving this because you were identified as a potential fit.
             <a href="{unsubscribe_url}" style="color:#888;text-decoration:underline">Unsubscribe</a>
-            &nbsp;|&nbsp;
-            <a href="#" style="color:#888;text-decoration:underline">Privacy Policy</a>
           </td></tr>
         </table>
         """

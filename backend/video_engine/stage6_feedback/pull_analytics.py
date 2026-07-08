@@ -19,8 +19,8 @@ async def pull_performance_for_video(video_id: int, postiz_post_id: str) -> dict
     try:
         async with httpx.AsyncClient() as client:
             resp = await client.get(
-                f"{cfg.POSTIZ_API_URL}/api/v1/posts/{postiz_post_id}/analytics",
-                headers={"Authorization": f"Bearer {cfg.POSTIZ_API_KEY}"},
+                f"{cfg.POSTIZ_API_URL.rstrip('/')}/public/v1/posts/{postiz_post_id}",
+                headers={"Authorization": cfg.POSTIZ_API_KEY},
                 timeout=15,
             )
 

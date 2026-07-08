@@ -35,9 +35,15 @@ async def fetch_broll(keywords: List[str], count: int = 4) -> List[str]:
 
                 data = resp.json()
                 for video in data.get("videos", [])[:2]:
-                    # Find the highest quality download with small resolution
-                    for file in video.get("video_files", []):
-                        if file.get("width") and file["width"] <= 640:
+                    # Prefer clips at least ~720p wide so the 1080x1920 crop stays sharp
+                    candidates = sorted(
+                        [f for f in video.get("video_files", []) if f.get("width")],
+                        key=lambda f: f["width"],
+                    )
+                    chosen = next((f for f in candidates if 720 <= f["width"] <= 1280), None) \
+                        or (candidates[-1] if candidates else None)
+                    for file in ([chosen] if chosen else []):
+                        if file.get("width"):
                             file_url = file["link"]
                             ext = file.get("file_type", "mp4").split("/")[-1] or "mp4"
                             local_path = os.path.join(

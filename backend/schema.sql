@@ -37,6 +37,7 @@ CREATE TABLE leads (
     score VARCHAR(20) NOT NULL,
     status VARCHAR(50) NOT NULL DEFAULT 'new',
     created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    converted_at TIMESTAMP,
     validated BOOLEAN NOT NULL DEFAULT FALSE,
     validation_score INTEGER,
     verification_detail TEXT,
@@ -56,7 +57,8 @@ CREATE TABLE email_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     lead_id UUID NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
     project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    source_type VARCHAR(50) NOT NULL,
+    source_type VARCHAR(50) NOT NULL,     -- lead origin (linkedin/reddit/...) for attribution
+    provider VARCHAR(50),                 -- delivery provider (smtp/mailjet/smtp2go)
     source_url TEXT NOT NULL,
     email_number INTEGER NOT NULL,
     subject VARCHAR(500) NOT NULL,
@@ -81,7 +83,7 @@ CREATE TABLE replies (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     lead_id UUID NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
     project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    original_email_id UUID NOT NULL REFERENCES email_logs(id) ON DELETE CASCADE,
+    original_email_id UUID REFERENCES email_logs(id) ON DELETE SET NULL,
     reply_content TEXT NOT NULL,
     received_at TIMESTAMP NOT NULL DEFAULT NOW(),
     tag VARCHAR(50),
@@ -117,7 +119,11 @@ CREATE TABLE videos (
     status VARCHAR(50) NOT NULL DEFAULT 'draft',
     created_at TIMESTAMP NOT NULL DEFAULT NOW(),
     posted_at TIMESTAMP,
-    postiz_post_id TEXT
+    postiz_post_id TEXT,
+    failure_reason TEXT,
+    failed_stage VARCHAR(30),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    content_hash TEXT
 );
 
 -- Social Accounts (per-project, self-contained)
@@ -127,9 +133,11 @@ CREATE TABLE social_accounts (
     platform VARCHAR(50) NOT NULL,
     account_name VARCHAR(255),
     account_id VARCHAR(255),
-    access_token TEXT NOT NULL,
+    access_token TEXT,
     refresh_token TEXT,
     token_expires_at TIMESTAMP,
+    auth_method VARCHAR(20) NOT NULL DEFAULT 'password',
+    session_data TEXT,
     connected_at TIMESTAMP NOT NULL DEFAULT NOW(),
     UNIQUE(project_id, platform)
 );
@@ -243,7 +251,16 @@ CREATE TABLE IF NOT EXISTS lead_activity_log (
     created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
+-- Daily engine counters for rate limits + API/cost caps (video pipeline)
+CREATE TABLE IF NOT EXISTS engine_counters (
+    date DATE NOT NULL,
+    key VARCHAR(100) NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (date, key)
+);
+
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_videos_content_hash ON videos(content_hash);
 CREATE INDEX IF NOT EXISTS idx_lead_activity_lead ON lead_activity_log(lead_id);
 CREATE INDEX IF NOT EXISTS idx_daily_stats_project_date ON project_daily_stats(project_id, date);
 CREATE INDEX IF NOT EXISTS idx_warmup_project ON email_warmup(project_id);

@@ -62,6 +62,9 @@ export default function ProjectDetails() {
         sending_window_end: projectRes.data.sending_window_end?.substring(0, 5) || '21:00',
         sources_config: projectRes.data.sources_config || [],
         email_templates: projectRes.data.email_templates || [],
+        physical_address: projectRes.data.physical_address || '',
+        provide_urls: (projectRes.data.sources_config || []).some((s) => s.urls && s.urls.length),
+        manual_urls: (projectRes.data.sources_config || []).flatMap((s) => s.urls || []).join('\n'),
         enable_calcom: projectRes.data.enable_calcom || false,
         enable_whatsapp: projectRes.data.enable_whatsapp || false,
       })
@@ -80,7 +83,17 @@ export default function ProjectDetails() {
   }
   const handleEdit = async (e) => {
     e.preventDefault()
-    await projectsAPI.update(id, editForm)
+    const payload = { ...editForm }
+    // Map the tickbox/URL box back to sources_config; empty = prompt-driven discovery
+    if (editForm.provide_urls && (editForm.manual_urls || '').trim()) {
+      const urls = editForm.manual_urls.split('\n').map((u) => u.trim()).filter(Boolean)
+      payload.sources_config = [{ source_type: 'manual', urls, prompt: editForm.campaign_prompt }]
+    } else {
+      payload.sources_config = []
+    }
+    delete payload.provide_urls
+    delete payload.manual_urls
+    await projectsAPI.update(id, payload)
     setShowEdit(false)
     loadData()
   }
@@ -423,8 +436,8 @@ export default function ProjectDetails() {
 
       {/* Edit Modal */}
       {showEdit && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl p-8 w-full max-w-lg mx-4">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl p-8 w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <h2 className="text-xl font-semibold mb-6">Edit Project</h2>
             <form onSubmit={handleEdit}>
               <div className="space-y-4">
@@ -462,6 +475,16 @@ export default function ProjectDetails() {
                       className="w-full border rounded-lg px-3 py-2" />
                   </div>
                 </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Physical Mailing Address <span className="text-gray-400">(required — CAN-SPAM)</span>
+                  </label>
+                  <input type="text" value={editForm.physical_address}
+                    onChange={(e) => setEditForm({ ...editForm, physical_address: e.target.value })}
+                    className="w-full border rounded-lg px-3 py-2"
+                    placeholder="123 Main St, Suite 100, City, ST 12345" />
+                  <p className="text-xs text-gray-400 mt-1">Sending is blocked until this is set.</p>
+                </div>
                 <div className="flex items-center gap-3">
                   <input type="checkbox" id="edit-calcom" checked={editForm.enable_calcom}
                     onChange={(e) => setEditForm({ ...editForm, enable_calcom: e.target.checked })} className="w-4 h-4" />
@@ -473,10 +496,22 @@ export default function ProjectDetails() {
                   <label htmlFor="edit-whatsapp" className="text-sm font-medium text-gray-700">Enable WhatsApp</label>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Sources Config (JSON)</label>
-                  <textarea rows={4} value={JSON.stringify(editForm.sources_config || [], null, 2)}
-                    onChange={(e) => { try { setEditForm({ ...editForm, sources_config: JSON.parse(e.target.value) }) } catch {} }}
-                    className="w-full border rounded-lg px-3 py-2 font-mono text-xs" />
+                  <div className="flex items-center gap-3">
+                    <input type="checkbox" id="edit-provide-urls" checked={editForm.provide_urls || false}
+                      onChange={(e) => setEditForm({ ...editForm, provide_urls: e.target.checked })} className="w-4 h-4" />
+                    <label htmlFor="edit-provide-urls" className="text-sm font-medium text-gray-700">
+                      Provide specific URLs to scrape
+                    </label>
+                  </div>
+                  <p className="text-xs text-gray-400 mt-1 ml-7">
+                    Unchecked = the engine discovers US sources from the campaign prompt.
+                  </p>
+                  {editForm.provide_urls && (
+                    <textarea rows={4} value={editForm.manual_urls || ''}
+                      onChange={(e) => setEditForm({ ...editForm, manual_urls: e.target.value })}
+                      className="w-full border rounded-lg px-3 py-2 mt-2 font-mono text-xs"
+                      placeholder={"One URL per line"} />
+                  )}
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Email Templates (JSON)</label>

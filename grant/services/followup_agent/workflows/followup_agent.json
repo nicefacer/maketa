@@ -1,0 +1,73 @@
+{
+  "name": "Grant Pipeline - Follow-up Agent (skeleton)",
+  "nodes": [
+    {
+      "parameters": {
+        "mailbox": "INBOX",
+        "postProcessAction": "read"
+      },
+      "name": "IMAP Trigger",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "notes": "Set IMAP credentials in n8n's credential store, not here."
+    },
+    {
+      "parameters": {
+        "options": {
+          "categories": ["question", "document_request", "rejection", "award_notice", "next_round_announcement", "other"]
+        }
+      },
+      "name": "Classify Intent (AI Agent)",
+      "type": "n8n-nodes-base.textClassifier",
+      "typeVersion": 1,
+      "position": [450, 300],
+      "notes": "Wire this to Claude/OpenAI or a local Ollama model."
+    },
+    {
+      "parameters": {},
+      "name": "RAG Lookup (Qdrant)",
+      "type": "n8n-nodes-base.qdrant",
+      "typeVersion": 1,
+      "position": [700, 200],
+      "notes": "Query the collection Stage 1/2 write company_profile + application Q&A into."
+    },
+    {
+      "parameters": {},
+      "name": "Draft Reply (AI Agent)",
+      "type": "n8n-nodes-base.agent",
+      "typeVersion": 1,
+      "position": [950, 300]
+    },
+    {
+      "parameters": {},
+      "name": "IF: auto-send eligible?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1200, 300],
+      "notes": "Only 'other'/low-stakes acknowledgments should route to auto-send. Everything else -> draft folder / review dashboard."
+    },
+    {
+      "parameters": {},
+      "name": "Save as Draft (default path)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1450, 400]
+    },
+    {
+      "parameters": {},
+      "name": "Update opportunities.status (Postgres)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [1450, 200]
+    }
+  ],
+  "connections": {
+    "IMAP Trigger": { "main": [[{ "node": "Classify Intent (AI Agent)", "type": "main", "index": 0 }]] },
+    "Classify Intent (AI Agent)": { "main": [[{ "node": "RAG Lookup (Qdrant)", "type": "main", "index": 0 }]] },
+    "RAG Lookup (Qdrant)": { "main": [[{ "node": "Draft Reply (AI Agent)", "type": "main", "index": 0 }]] },
+    "Draft Reply (AI Agent)": { "main": [[{ "node": "IF: auto-send eligible?", "type": "main", "index": 0 }, { "node": "Update opportunities.status (Postgres)", "type": "main", "index": 0 }]] },
+    "IF: auto-send eligible?": { "main": [[{ "node": "Save as Draft (default path)", "type": "main", "index": 0 }]] }
+  },
+  "notes": "This is a hand-authored skeleton to establish node wiring, not a tested n8n export. Rebuild each node in the n8n UI, wire real credentials, then re-export."
+}

@@ -44,10 +44,15 @@ def decode_token(token: str) -> Optional[Dict]:
 
 class AuthService:
     @staticmethod
-    async def register(email: str, password: str, name: str, role: str = "user") -> Optional[Dict]:
+    async def register(email: str, password: str, name: str) -> Optional[Dict]:
+        """Register a user. The role is decided server-side (never client-supplied):
+        the very first account becomes admin; everyone after is a standard user."""
         existing = await db.fetchrow("SELECT id FROM users WHERE email = $1", email)
         if existing:
             return None
+
+        user_count = await db.fetchval("SELECT COUNT(*) FROM users")
+        role = "admin" if (user_count or 0) == 0 else "user"
 
         user_id = uuid.uuid4()
         hashed = hash_password(password)
@@ -57,6 +62,20 @@ class AuthService:
         )
         token = create_token(str(user_id), email, role)
         return {"user_id": str(user_id), "email": email, "name": name, "role": role, "token": token}
+
+    @staticmethod
+    async def ensure_bootstrap_admin(email: str, password: str, name: str = "Admin") -> None:
+        """Create/promote the configured admin on startup if credentials are provided."""
+        if not email or not password:
+            return
+        user = await db.fetchrow("SELECT id, role FROM users WHERE email = $1", email)
+        if user is None:
+            await db.execute(
+                "INSERT INTO users (id, email, password_hash, name, role) VALUES ($1, $2, $3, $4, 'admin')",
+                uuid.uuid4(), email, hash_password(password), name
+            )
+        elif user['role'] != 'admin':
+            await db.execute("UPDATE users SET role = 'admin' WHERE id = $1", user['id'])
 
     @staticmethod
     async def login(email: str, password: str) -> Optional[Dict]:

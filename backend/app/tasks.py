@@ -1,20 +1,24 @@
 """
-Background tasks for scraping, email sending, and daily stats.
+Background tasks for scraping, sequenced email sending, reply polling and stats.
 Run worker: celery -A app.celery_app worker --loglevel=info
 Run beat:   celery -A app.celery_app beat --loglevel=info
 """
 import asyncio
 import uuid
-from datetime import datetime, timedelta
-from typing import Optional
+from datetime import datetime
+
+from celery.schedules import crontab
 
 from app.celery_app import celery_app
 from app.core.database import db
-from app.core.config import settings
+
+# How often the beat schedule fires the send task (minutes). Batch size is
+# derived from this so the project's daily volume is spread across its window.
+SEND_INTERVAL_MINUTES = 15
 
 
 def run_async(coro):
-    """Run async function in sync context"""
+    """Run an async coroutine from Celery's synchronous worker context."""
     loop = asyncio.new_event_loop()
     try:
         return loop.run_until_complete(coro)
@@ -26,83 +30,38 @@ def run_async(coro):
 
 @celery_app.task(bind=True, max_retries=3, default_retry_delay=300)
 def scrape_project(self, project_id: str):
-    """Scrape leads for a project"""
-    from app.services.lead_scraper import LeadScraper
-    from app.services.lead_service import LeadService
-
-    async def _run():
-        project = await db.fetchrow("SELECT * FROM projects WHERE id = $1", uuid.UUID(project_id))
-        if not project:
-            return {"error": "Project not found"}
-
-        config = project['sources_config'] or []
-        prompt = project['campaign_prompt'] or ""
-
-        scraper = LeadScraper()
-        leads = await scraper.scrape(config, prompt)
-        count = 0
-        for lead_data in leads:
-            if scraper.validate_email(lead_data.get('email', '')):
-                try:
-                    await LeadService.create_lead(project['id'], lead_data)
-                    count += 1
-                except Exception:
-                    pass
-        return {"project_id": project_id, "leads_found": len(leads), "leads_added": count}
-
-    return run_async(_run())
+    """Scrape leads for a project (verification happens inside create_lead)."""
+    from app.services.sending import scrape_and_store
+    try:
+        return run_async(scrape_and_store(uuid.UUID(project_id)))
+    except Exception as e:
+        run_async(_log_error("scrape_failed", str(e), "high", {"project_id": project_id}))
+        raise self.retry(exc=e)
 
 
-# ── Email Send Task ──────────────────────────────────────────
+# ── Email Send Task (sequenced + throttled) ──────────────────
 
-@celery_app.task(bind=True, max_retries=5, default_retry_delay=60)
-def send_email_batch(self, project_id: str, batch_size: int = 20):
-    """Send a batch of emails for a project"""
-    from app.services.email_service import EmailSender
-    from app.services.email_personalizer import EmailPersonalizer
+@celery_app.task(bind=True, max_retries=3, default_retry_delay=120)
+def send_email_batch(self, project_id: str):
+    """Send the due slice of the sequence for one project, respecting volume + window."""
+    from app.services.sending import send_due_batch
+    return run_async(send_due_batch(uuid.UUID(project_id), SEND_INTERVAL_MINUTES))
 
-    async def _run():
-        project = await db.fetchrow("SELECT * FROM projects WHERE id = $1", uuid.UUID(project_id))
-        if not project or project['status'] != 'active':
-            return {"error": "Project not active"}
 
-        # Get leads ready for contact
-        leads = await db.fetch(
-            """SELECT * FROM leads
-               WHERE project_id = $1 AND status = 'new' AND validated = true
-               AND next_email_number <= 6
-               ORDER BY score DESC, created_at ASC
-               LIMIT $2""",
-            uuid.UUID(project_id), batch_size
-        )
+# ── Reply polling (IMAP) ─────────────────────────────────────
 
-        sender = EmailSender()
-        personalizer = EmailPersonalizer(api_key=settings.ANTHROPIC_API_KEY)
-
-        sent = 0
-        for lead in leads:
-            email = personalizer.generate_email(dict(lead), dict(project), lead['next_email_number'])
-            success = await sender.send_email(
-                lead['email'], email['subject'], email['body'],
-                lead['id'], dict(project)
-            )
-            if success:
-                await db.execute(
-                    "UPDATE leads SET status = 'contacted', next_email_number = next_email_number + 1, last_email_sent = NOW() WHERE id = $1",
-                    lead['id']
-                )
-                sent += 1
-
-        return {"project_id": project_id, "batch_size": batch_size, "sent": sent}
-
-    return run_async(_run())
+@celery_app.task
+def poll_replies():
+    """Pull unseen inbox messages and record any that match a known lead."""
+    from app.services.imap_service import poll_inbox_for_replies
+    return run_async(poll_inbox_for_replies())
 
 
 # ── Daily Stats Rollup ──────────────────────────────────────
 
 @celery_app.task
 def update_daily_stats():
-    """Roll up daily stats for all active projects"""
+    """Roll up today's stats for all active projects."""
     async def _run():
         projects = await db.fetch("SELECT id FROM projects WHERE status = 'active'")
         today = datetime.utcnow().date()
@@ -146,40 +105,13 @@ def update_daily_stats():
     return run_async(_run())
 
 
-# ── Scheduled Tasks ──────────────────────────────────────────
-
-from celery.schedules import crontab
-
-@celery_app.on_after_configure.connect
-def setup_periodic_tasks(sender, **kwargs):
-    # Scrape active projects every 6 hours
-    sender.add_periodic_task(
-        6 * 3600, scrape_active_projects.s(),
-        name="scrape-active-projects"
-    )
-    # Send emails in batches every 15 minutes
-    sender.add_periodic_task(
-        15 * 60, send_email_batches.s(),
-        name="send-email-batches"
-    )
-    # Roll up daily stats at midnight
-    sender.add_periodic_task(
-        crontab(hour=0, minute=0), update_daily_stats.s(),
-        name="update-daily-stats"
-    )
-    # Check domain reputation weekly (Sunday at 2am)
-    sender.add_periodic_task(
-        crontab(hour=2, minute=0, day_of_week=0),
-        check_domain_reputation.s(),
-        name="check-domain-reputation"
-    )
-
+# ── Fan-out tasks ────────────────────────────────────────────
 
 @celery_app.task
 def scrape_active_projects():
-    """Scrape all active projects"""
     async def _run():
-        projects = await db.fetch("SELECT id FROM projects WHERE status = 'active'")
+        projects = await db.fetch(
+            "SELECT id FROM projects WHERE status = 'active' AND project_type IN ('email','hybrid')")
         for p in projects:
             scrape_project.delay(str(p['id']))
         return {"projects_triggered": len(projects)}
@@ -188,9 +120,9 @@ def scrape_active_projects():
 
 @celery_app.task
 def send_email_batches():
-    """Send email batches for all active projects"""
     async def _run():
-        projects = await db.fetch("SELECT id FROM projects WHERE status = 'active'")
+        projects = await db.fetch(
+            "SELECT id FROM projects WHERE status = 'active' AND project_type IN ('email','hybrid')")
         for p in projects:
             send_email_batch.delay(str(p['id']))
         return {"projects_triggered": len(projects)}
@@ -199,10 +131,61 @@ def send_email_batches():
 
 @celery_app.task
 def check_domain_reputation():
-    """Check domain blacklist status"""
     from app.services.error_service import DomainHealthMonitor
     async def _run():
-        monitor = DomainHealthMonitor()
-        result = await monitor.check_domain_reputation()
+        result = await DomainHealthMonitor().check_domain_reputation()
         return {"clean": result}
     return run_async(_run())
+
+
+@celery_app.task
+def run_video_pipelines():
+    """Nightly: run the faceless-video pipeline for active video/hybrid projects."""
+    from video_engine.run_daily import run_daily_pipeline
+    async def _run():
+        projects = await db.fetch(
+            "SELECT id FROM projects WHERE status = 'active' AND project_type IN ('video','hybrid')")
+        for p in projects:
+            try:
+                await run_daily_pipeline(p['id'])
+            except Exception as e:
+                await _log_error("video_pipeline_failed", str(e), "medium", {"project_id": str(p['id'])})
+        return {"projects": len(projects)}
+    return run_async(_run())
+
+
+@celery_app.task
+def run_video_feedback():
+    from video_engine.run_daily import run_feedback_loop
+    return run_async(run_feedback_loop())
+
+
+async def _log_error(error_type: str, message: str, severity: str, context: dict):
+    try:
+        await db.execute(
+            """INSERT INTO error_logs (error_type, error_message, severity, context)
+               VALUES ($1, $2, $3, $4)""",
+            error_type, message, severity, context
+        )
+    except Exception:
+        pass
+
+
+# ── Beat schedule ────────────────────────────────────────────
+
+@celery_app.on_after_configure.connect
+def setup_periodic_tasks(sender, **kwargs):
+    # Scrape active email projects every 6 hours
+    sender.add_periodic_task(6 * 3600, scrape_active_projects.s(), name="scrape-active-projects")
+    # Send due sequence emails on a fixed cadence (throttling handled per project)
+    sender.add_periodic_task(SEND_INTERVAL_MINUTES * 60, send_email_batches.s(), name="send-email-batches")
+    # Poll inbox for replies every 10 minutes
+    sender.add_periodic_task(10 * 60, poll_replies.s(), name="poll-replies")
+    # Roll up daily stats every 30 minutes so the dashboard stays fresh
+    sender.add_periodic_task(30 * 60, update_daily_stats.s(), name="update-daily-stats")
+    # Domain reputation check weekly (Sunday 2am)
+    sender.add_periodic_task(crontab(hour=2, minute=0, day_of_week=0),
+                             check_domain_reputation.s(), name="check-domain-reputation")
+    # Video pipeline nightly (2:30am) + feedback loop (4am)
+    sender.add_periodic_task(crontab(hour=2, minute=30), run_video_pipelines.s(), name="run-video-pipelines")
+    sender.add_periodic_task(crontab(hour=4, minute=0), run_video_feedback.s(), name="run-video-feedback")

@@ -1,0 +1,5 @@
+streamlit==1.*
+psycopg2-binary==2.9.*
+SQLAlchemy==2.*
+pandas==2.*
+python-dotenv==1.*

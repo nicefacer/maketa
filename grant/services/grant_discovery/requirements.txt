@@ -1,0 +1,9 @@
+dlt[workspace]==1.*
+httpx==0.27.*
+chromadb==0.5.*
+qdrant-client==1.*
+playwright==1.*
+crawl4ai==0.4.*
+psycopg2-binary==2.9.*
+anthropic==0.34.*
+python-dotenv==1.*

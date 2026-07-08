@@ -1,0 +1,95 @@
+# Per-niche seed config for trend discovery (Stage 0) and script generation (Stage 1).
+# A project is matched to one of these blocks by its `video_niche` text
+# (see run_daily._select_niche). Add or edit niches without touching code.
+
+# ── Niche 1: Blockchain data-analysis contracts (B2B services) ──
+crypto_data:
+  subreddits:
+    - CryptoCurrency
+    - ethdev
+    - defi
+    - ethereum
+    - CryptoTechnology
+  seed_phrases:
+    - "on-chain analytics"
+    - "crypto treasury dashboard"
+    - "token holder analysis"
+    - "defi protocol metrics"
+  tiktok_category: business
+  broll_keywords:
+    - data dashboard
+    - trading charts
+    - blockchain network
+    - server room
+  product_context: >
+    A freelance/agency service that builds on-chain dashboards and analytics for
+    crypto teams — treasury tracking, token flow, holder behavior, and the investor
+    metrics that are painful to pull manually. The viewer is a crypto founder,
+    operator, or fund analyst.
+  hooks:
+    - "This wallet moved $2M right before the dump."
+    - "Where protocol {X}'s treasury actually sits."
+    - "Your investors keep asking for metrics you can't produce."
+    - "I read this project's on-chain data so you don't have to."
+  cta: "Comment or DM 'AUDIT' for a free 3-metric on-chain mini-audit of your project."
+
+# ── Niche 2: Section 8 landlord cohort training (info product) ──
+section8:
+  subreddits:
+    - realestateinvesting
+    - Landlord
+    - Section8
+    - realestate
+    - passive_income
+  seed_phrases:
+    - "section 8 investing"
+    - "guaranteed rent section 8"
+    - "how to become a section 8 landlord"
+    - "rental property passive income"
+  tiktok_category: business
+  broll_keywords:
+    - rental house
+    - suburban homes
+    - keys and contract
+    - money counting
+  product_context: >
+    A cohort-based training program that teaches W-2 earners and new investors how
+    to build cash flow with Section 8 rentals in the US. The viewer is an aspiring or
+    early landlord who wants reliable passive income without quitting their job.
+    Never promise specific or guaranteed earnings.
+  hooks:
+    - "Section 8 pays slow? Here's the real timeline."
+    - "The government guarantees the rent — here's how that actually works."
+    - "The 3 rookie mistakes that kill Section 8 cash flow."
+    - "How a nurse replaced part of her income with one rental."
+  cta: "Comment 'KIT' and I'll send you the free Section 8 Starter Kit."
+
+# ── Niche 3: AI × Crypto × Blockchain × TradFi news platform (media) ──
+news:
+  subreddits:
+    - CryptoCurrency
+    - artificial
+    - wallstreetbets
+    - fintech
+    - technology
+  seed_phrases:
+    - "crypto news today"
+    - "ai news"
+    - "bitcoin etf"
+    - "interest rates markets"
+  tiktok_category: news
+  broll_keywords:
+    - stock market ticker
+    - city skyline finance
+    - ai technology
+    - trading floor
+  product_context: >
+    A fast, faceless news brand covering the convergence of AI, crypto, blockchain,
+    and traditional finance. The viewer is a retail investor / builder who wants the
+    day's most important stories explained clearly in under a minute.
+  hooks:
+    - "3 things in crypto today, in 30 seconds."
+    - "AI just moved a market and nobody's talking about it."
+    - "Wall Street and crypto collided today — here's what happened."
+    - "The one story in finance you can't miss today."
+  cta: "Follow + join the free daily brief — link in bio."

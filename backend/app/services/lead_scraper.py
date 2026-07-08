@@ -1,17 +1,60 @@
 """
-Lead Scraper - AI-powered extraction using existing OpenAI/Claude key
-No external API dependencies needed beyond what's already configured.
+Lead Scraper — open-source ScrapeGraphAI as the extraction engine, with a
+homegrown regex pass as the cheap gate / fallback.
+
+Pipeline per source URL:
+  1. ScrapeGraphAI (SmartScraperGraph, open-source lib) uses your existing LLM key
+     to read the page and extract structured leads guided by the campaign prompt.
+  2. If ScrapeGraphAI is unavailable or returns nothing, fall back to a regex
+     email/name scrape of the raw HTML.
+
+Downstream, every extracted address still goes through the MailChecker + Reacher
+verification pipeline in email_verifier before a lead is marked validated.
+
 Built-in source types: biggerpockets, reddit, linkedin, youtube, facebook,
                        google_maps, crypto_jobs, crypto_website, indeed,
                        craigslist, eventbrite, reia, zillow
 """
-from typing import List, Dict, Optional, Any
+import asyncio
 import re
-import json
+from typing import List, Dict, Any
+from urllib.parse import urlparse
 import httpx
 from bs4 import BeautifulSoup
-from urllib.parse import urlparse
 from app.core.config import settings
+
+
+# Map a URL's domain to a known source_type for attribution. Used for
+# discovered or manually-pasted URLs whose source_type is generic.
+_DOMAIN_SOURCE_MAP = {
+    "reddit.com": "reddit",
+    "biggerpockets.com": "biggerpockets",
+    "linkedin.com": "linkedin",
+    "youtube.com": "youtube",
+    "facebook.com": "facebook",
+    "google.com/maps": "google_maps",
+    "maps.google.com": "google_maps",
+    "craigslist.org": "craigslist",
+    "eventbrite.com": "eventbrite",
+    "zillow.com": "zillow",
+    "indeed.com": "indeed",
+}
+
+_GENERIC_TYPES = {"", "manual", "custom", "web", "auto", "discovered"}
+
+
+def infer_source_type(url: str) -> str:
+    low = (url or "").lower()
+    for domain, st in _DOMAIN_SOURCE_MAP.items():
+        if domain in low:
+            return st
+    if "reia" in low or "realestate" in low:
+        return "reia"
+    try:
+        host = urlparse(url).netloc.lower()
+        return host or "web"
+    except Exception:
+        return "web"
 
 
 SOURCE_PROMPTS = {
@@ -30,170 +73,156 @@ SOURCE_PROMPTS = {
     "zillow": "Extract property listings with owner/agent contact information.",
 }
 
+EMAIL_RE = re.compile(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}')
+
 
 class LeadScraper:
     def __init__(self):
         self.openai_key = settings.OPENAI_API_KEY
         self.anthropic_key = settings.ANTHROPIC_API_KEY
 
-    async def _call_llm(self, prompt: str, text: str) -> List[Dict]:
-        """Extract structured data from text using available LLM"""
-        messages = [
-            {"role": "system", "content": f"You extract structured data from web content. {prompt} Return a JSON array of objects with fields: name, email, context, source_type, company, title, location. If email not found return name/username anyway."},
-            {"role": "user", "content": f"Extract all relevant leads from this page content:\n\n{text[:8000]}"}
-        ]
+    # ── LLM / ScrapeGraphAI config ──────────────────────────────
 
-        # Try OpenAI first (they already have OPENAI_API_KEY configured)
+    def _graph_config(self) -> Dict[str, Any]:
+        """Build an open-source ScrapeGraphAI llm config from whichever key is set."""
+        model = settings.SCRAPING_MODEL or "gpt-4o-mini"
         if self.openai_key:
-            try:
-                async with httpx.AsyncClient() as client:
-                    resp = await client.post(
-                        "https://api.openai.com/v1/chat/completions",
-                        headers={"Authorization": f"Bearer {self.openai_key}", "Content-Type": "application/json"},
-                        json={"model": "gpt-3.5-turbo", "messages": messages, "temperature": 0.1, "max_tokens": 2000},
-                        timeout=30
-                    )
-                    if resp.status_code == 200:
-                        content = resp.json()["choices"][0]["message"]["content"]
-                        return self._parse_json_response(content)
-            except Exception as e:
-                print(f"[lead_scraper] OpenAI failed: {e}")
+            llm_model = model if "/" in model else f"openai/{model}"
+            llm = {"api_key": self.openai_key, "model": llm_model}
+        elif self.anthropic_key:
+            llm_model = model if "/" in model else "anthropic/claude-3-5-haiku-20241022"
+            llm = {"api_key": self.anthropic_key, "model": llm_model}
+        else:
+            return {}
+        return {"llm": llm, "verbose": False, "headless": True}
 
-        # Fallback to Anthropic Claude
-        if self.anthropic_key:
-            try:
-                async with httpx.AsyncClient() as client:
-                    resp = await client.post(
-                        "https://api.anthropic.com/v1/messages",
-                        headers={"x-api-key": self.anthropic_key, "anthropic-version": "2023-06-01", "Content-Type": "application/json"},
-                        json={"model": "claude-3-haiku-20240307", "max_tokens": 2000, "messages": messages},
-                        timeout=30
-                    )
-                    if resp.status_code == 200:
-                        content = resp.json()["content"][0]["text"]
-                        return self._parse_json_response(content)
-            except Exception as e:
-                print(f"[lead_scraper] Claude failed: {e}")
-
-        return []
-
-    def _parse_json_response(self, content: str) -> List[Dict]:
-        """Extract JSON array from LLM response"""
-        # Try direct parse
-        try:
-            data = json.loads(content)
-            if isinstance(data, list):
-                return data
-        except json.JSONDecodeError:
-            pass
-        # Try extracting from markdown code block
-        json_match = re.search(r'```(?:json)?\s*([\s\S]*?)```', content)
-        if json_match:
-            try:
-                data = json.loads(json_match.group(1))
-                if isinstance(data, list):
-                    return data
-            except json.JSONDecodeError:
-                pass
-        # Try extracting array from text
-        array_match = re.search(r'\[[\s\S]*\]', content)
-        if array_match:
-            try:
-                data = json.loads(array_match.group())
-                if isinstance(data, list):
-                    return data
-            except json.JSONDecodeError:
-                pass
-        return []
+    # ── Public entrypoint ───────────────────────────────────────
 
     async def scrape(self, sources_config: List[Dict[str, Any]],
                      campaign_prompt: str) -> List[Dict]:
-        """Scrape all configured sources for leads"""
-        all_leads = []
-        for source in sources_config:
-            source_type = source.get("source_type", "")
-            urls = source.get("urls", [])
-            prompt = source.get("prompt", campaign_prompt)
-            source_prompt = SOURCE_PROMPTS.get(source_type, "Extract relevant contact information.")
+        """Scrape all configured sources, ScrapeGraphAI first then regex fallback."""
+        all_leads: List[Dict] = []
+        for source in sources_config or []:
+            group_type = source.get("source_type", "")
+            urls = source.get("urls", []) or []
+            prompt = source.get("prompt") or campaign_prompt
 
-            try:
-                leads = await self._scrape_with_llm(urls, source_type, prompt, source_prompt)
-                all_leads.extend(leads)
-            except Exception as e:
-                print(f"[lead_scraper] LLM scrape failed {source_type}: {e}")
-                leads = self._scrape_fallback(urls, source_type, prompt)
+            for url in urls:
+                # Infer per-URL source_type when the group type is generic, so
+                # discovered/manual URLs still attribute to a real source.
+                source_type = group_type if group_type not in _GENERIC_TYPES else infer_source_type(url)
+                source_prompt = SOURCE_PROMPTS.get(source_type, "Extract relevant contact information.")
+                extract_prompt = (
+                    f"Campaign goal: {prompt}. {source_prompt} "
+                    "Return every relevant person/entity you can find on the page."
+                )
+                leads = await self._scrape_with_scrapegraph(url, source_type, extract_prompt)
+                if not leads:
+                    leads = await self._scrape_regex_fallback(url, source_type, prompt)
                 all_leads.extend(leads)
 
         return all_leads
 
-    async def _scrape_with_llm(self, urls: List[str], source_type: str,
-                                campaign_prompt: str, source_prompt: str) -> List[Dict]:
-        """Fetch page content and use LLM to extract leads"""
+    # ── Primary: open-source ScrapeGraphAI ──────────────────────
+
+    async def _scrape_with_scrapegraph(self, url: str, source_type: str,
+                                       extract_prompt: str) -> List[Dict]:
+        """Use ScrapeGraphAI's SmartScraperGraph to extract structured leads."""
+        config = self._graph_config()
+        if not config:
+            return []  # no LLM key → skip to regex fallback
+
+        prompt = (
+            f"{extract_prompt} "
+            "Return a JSON object with a single key 'leads' whose value is a list of "
+            "objects, each with these string fields: name, email, context, company, "
+            "title, location. If a person has no visible email, still include them with "
+            "email set to an empty string. Only include real people or organizations."
+        )
+
+        def _run():
+            # scrapegraphai is a heavy, synchronous library that manages its own
+            # event loop / browser, so it must run in a worker thread.
+            from scrapegraphai.graphs import SmartScraperGraph
+            graph = SmartScraperGraph(prompt=prompt, source=url, config=config)
+            return graph.run()
+
+        try:
+            result = await asyncio.to_thread(_run)
+        except ImportError:
+            print("[lead_scraper] scrapegraphai not installed; using regex fallback. "
+                  "Install with: pip install scrapegraphai && playwright install chromium")
+            return []
+        except Exception as e:
+            print(f"[lead_scraper] ScrapeGraphAI failed for {url}: {e}")
+            return []
+
+        return self._normalize_items(self._extract_items(result), url, source_type)
+
+    @staticmethod
+    def _extract_items(result: Any) -> List[Dict]:
+        """Pull the list of lead dicts out of ScrapeGraphAI's response shape."""
+        if isinstance(result, list):
+            return [x for x in result if isinstance(x, dict)]
+        if isinstance(result, dict):
+            for key in ("leads", "results", "data", "items"):
+                val = result.get(key)
+                if isinstance(val, list):
+                    return [x for x in val if isinstance(x, dict)]
+            # Single-object result
+            if result.get("email") or result.get("name"):
+                return [result]
+        return []
+
+    def _normalize_items(self, items: List[Dict], url: str, source_type: str) -> List[Dict]:
         leads = []
-        combined_prompt = f"Campaign: {campaign_prompt}. Source: {source_type}. {source_prompt}"
-
-        async with httpx.AsyncClient(timeout=20) as client:
-            for url in urls:
-                try:
-                    resp = await client.get(url, follow_redirects=True)
-                    soup = BeautifulSoup(resp.text, "html.parser")
-                    # Remove scripts and styles
-                    for tag in soup(['script', 'style', 'nav', 'footer', 'header']):
-                        tag.decompose()
-                    text = soup.get_text(separator=' ', strip=True)
-                    text = re.sub(r'\s+', ' ', text)[:8000]
-
-                    if len(text) > 200:
-                        items = await self._call_llm(combined_prompt, text)
-                        for item in items:
-                            if isinstance(item, dict):
-                                name = item.get('name', '') or item.get('username', '')
-                                email = item.get('email', '')
-                                if name or email:
-                                    leads.append({
-                                        "name": name or "Unknown",
-                                        "email": email,
-                                        "source_url": url,
-                                        "source_type": source_type,
-                                        "context": item.get('context', campaign_prompt),
-                                        "company": item.get('company', ''),
-                                        "title": item.get('title', ''),
-                                        "location": item.get('location', ''),
-                                    })
-                except Exception as e:
-                    print(f"[lead_scraper] Failed to fetch {url}: {e}")
-
+        for item in items:
+            name = (item.get("name") or item.get("username") or "").strip()
+            email = (item.get("email") or "").strip()
+            if not (name or email):
+                continue
+            leads.append({
+                "name": name or "Unknown",
+                "email": email,
+                "source_url": url,
+                "source_type": source_type,
+                "context": item.get("context") or "",
+                "company": item.get("company", ""),
+                "title": item.get("title", ""),
+                "location": item.get("location", ""),
+            })
         return leads
 
-    def _scrape_fallback(self, urls: List[str], source_type: str,
-                          campaign_prompt: str) -> List[Dict]:
-        """Fallback: basic regex scraping when LLM unavailable"""
+    # ── Fallback: homegrown regex scrape ────────────────────────
+
+    async def _scrape_regex_fallback(self, url: str, source_type: str,
+                                     campaign_prompt: str) -> List[Dict]:
+        """Cheap regex email/name scrape of the raw HTML when ScrapeGraphAI yields nothing."""
         leads = []
-        for url in urls:
-            try:
-                response = httpx.get(url, timeout=15, follow_redirects=True)
-                soup = BeautifulSoup(response.text, "html.parser")
-                emails = set(re.findall(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', response.text))
-                names = re.findall(r'[A-Z][a-z]+ [A-Z][a-z]+', response.text)
-
-                skip_domains = {"example.com", "domain.com", "test.com", "sample.com", "noreply", "no-reply", "support", "info", "contact", "admin", "webmaster"}
-                for email in emails:
-                    local = email.split('@')[0].lower()
-                    if local in skip_domains or any(s in local for s in skip_domains):
-                        continue
-                    leads.append({
-                        "name": names[len(leads)] if len(leads) < len(names) else self._name_from_email(email),
-                        "email": email,
-                        "source_url": url,
-                        "source_type": source_type,
-                        "context": campaign_prompt,
-                        "company": "",
-                        "title": "",
-                        "location": "",
-                    })
-            except Exception as e:
-                print(f"[lead_scraper] Fallback failed {url}: {e}")
-
+        skip = {"example.com", "domain.com", "test.com", "sample.com", "noreply",
+                "no-reply", "support", "info", "contact", "admin", "webmaster"}
+        try:
+            async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+                response = await client.get(url)
+            soup = BeautifulSoup(response.text, "html.parser")
+            names = re.findall(r'[A-Z][a-z]+ [A-Z][a-z]+', soup.get_text(" "))
+            emails = set(EMAIL_RE.findall(response.text))
+            for email in emails:
+                local = email.split('@')[0].lower()
+                if local in skip or any(s in local for s in skip):
+                    continue
+                leads.append({
+                    "name": names[len(leads)] if len(leads) < len(names) else self._name_from_email(email),
+                    "email": email,
+                    "source_url": url,
+                    "source_type": source_type,
+                    "context": campaign_prompt,
+                    "company": "",
+                    "title": "",
+                    "location": "",
+                })
+        except Exception as e:
+            print(f"[lead_scraper] Regex fallback failed {url}: {e}")
         return leads
 
     def _name_from_email(self, email: str) -> str:
@@ -201,5 +230,7 @@ class LeadScraper:
         name = re.sub(r'[._-]', ' ', local).title()
         return name if re.match(r'^[A-Z][a-z]+ [A-Z][a-z]+$', name) else ""
 
+    # ── Cheap format gate (used before create_lead) ─────────────
+
     def validate_email(self, email: str) -> bool:
-        return bool(re.match(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', email))
+        return bool(re.match(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', email or ""))

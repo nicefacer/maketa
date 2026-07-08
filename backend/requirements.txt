@@ -9,9 +9,18 @@ lxml>=5.0.0
 aiosmtplib>=5.0.0
 celery[redis]>=5.4.0
 redis>=5.0.0
-scrapegraph-py>=2.0.0
+scrapegraphai>=1.30.0
 mailchecker>=6.0.0
 dnspython>=2.6.0
 bcrypt>=4.1.0
 pyjwt>=2.8.0
 python-multipart>=0.0.9
+anthropic>=0.39.0
+geoip2>=4.7.0
+
+# Video engine (faceless content pipeline)
+praw>=7.7.0
+edge-tts>=6.1.0
+faster-whisper>=1.0.0
+playwright>=1.44.0
+PyYAML>=6.0

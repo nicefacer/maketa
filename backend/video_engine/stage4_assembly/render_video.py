@@ -1,7 +1,7 @@
 """
 Stage 4 - Video assembly via ffmpeg
-Composites: background clips -> audio -> burned .ass captions -> logo overlay
-Outputs vertical 1080x1920 mp4
+Composites: background clips -> burned .ass captions -> audio voiceover -> optional logo
+Outputs vertical 1080x1920 mp4.
 """
 import os
 import subprocess
@@ -9,107 +9,96 @@ from typing import List, Optional
 from video_engine.config import VideoEngineConfig as cfg
 
 
+def _escape_subs_path(path: str) -> str:
+    """Escape a path for use inside ffmpeg's subtitles filter."""
+    p = path.replace("\\", "/")
+    # Escape the drive colon on Windows-style paths and any filter separators
+    p = p.replace(":", "\\:")
+    return p
+
+
 async def render_video(audio_path: str, captions_path: str,
-                        broll_clips: List[str], output_path: str = None,
-                        logo_path: str = None) -> Optional[str]:
+                       broll_clips: List[str], output_path: str = None,
+                       logo_path: str = None) -> Optional[str]:
     """
-    Assemble final video using ffmpeg:
-    - Background b-roll clips
-    - Audio voiceover track
-    - Burned-in .ass captions
-    - Optional logo overlay
-    Returns path to final mp4, or None on failure.
+    Assemble the final vertical video with ffmpeg. Returns the mp4 path or None.
     """
     if output_path is None:
         os.makedirs(cfg.VIDEO_DIR, exist_ok=True)
-        output_path = os.path.join(cfg.VIDEO_DIR, f"video_{hash(audio_path)}.mp4")
+        output_path = os.path.join(cfg.VIDEO_DIR, f"video_{abs(hash(audio_path))}.mp4")
 
-    if not broll_clips:
-        # Create a solid color background if no b-roll
-        broll_clips = ["color=c=black:s=1080x1920:d=60"]
+    W, H = cfg.VIDEO_WIDTH, cfg.VIDEO_HEIGHT
+    real_clips = [c for c in (broll_clips or []) if c and not c.startswith("color=")]
+
+    inputs: List[str] = []
+    filters: List[str] = []
+
+    if real_clips:
+        for c in real_clips:
+            inputs += ["-i", c]
+        for i in range(len(real_clips)):
+            filters.append(
+                f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,"
+                f"crop={W}:{H},setsar=1,setpts=PTS-STARTPTS[v{i}]"
+            )
+        concat_in = "".join(f"[v{i}]" for i in range(len(real_clips)))
+        filters.append(f"{concat_in}concat=n={len(real_clips)}:v=1:a=0[vbg]")
+        audio_idx = len(real_clips)
+    else:
+        # Solid-color background via lavfi (must be declared with -f lavfi)
+        inputs += ["-f", "lavfi", "-i", f"color=c=black:s={W}x{H}:d=90"]
+        filters.append(f"[0:v]setsar=1[vbg]")
+        audio_idx = 1
+
+    inputs += ["-i", audio_path]
+
+    # Burn captions onto the background
+    if captions_path and os.path.exists(captions_path):
+        filters.append(f"[vbg]subtitles='{_escape_subs_path(captions_path)}'[vcap]")
+        last_label = "[vcap]"
+    else:
+        filters.append(f"[vbg]null[vcap]")
+        last_label = "[vcap]"
+
+    # Optional logo overlay (added as the final input)
+    logo_idx = None
+    if logo_path and os.path.exists(logo_path):
+        inputs += ["-i", logo_path]
+        logo_idx = audio_idx + 1
+        filters.append(f"{last_label}[{logo_idx}:v]overlay=W-w-20:H-h-20[vout]")
+        video_out = "[vout]"
+    else:
+        filters.append(f"{last_label}format=yuv420p[vout]")
+        video_out = "[vout]"
+
+    filter_complex = ";".join(filters)
+
+    cmd = [
+        "ffmpeg", "-y",
+        *inputs,
+        "-filter_complex", filter_complex,
+        "-map", video_out,
+        "-map", f"{audio_idx}:a",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+        "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k",
+        "-shortest",
+        "-r", str(cfg.FPS),
+        output_path,
+    ]
 
     try:
-        # Build ffmpeg filter complex
-        if len(broll_clips) == 1 and broll_clips[0].startswith("color="):
-            # Solid color fallback
-            filter_parts = [
-                f"[0:v]scale={cfg.VIDEO_WIDTH}:{cfg.VIDEO_HEIGHT}:force_original_aspect_ratio=decrease,pad={cfg.VIDEO_WIDTH}:{cfg.VIDEO_HEIGHT}:(ow-iw)/2:(oh-ih)/2[v0]",
-            ]
-            video_inputs = ""
-            video_map = "[v0]"
-        else:
-            # Concatenate b-roll clips
-            input_labels = []
-            for i in range(len(broll_clips)):
-                label = f"v{i}"
-                filter_parts = [
-                    f"[{i}:v]scale={cfg.VIDEO_WIDTH}:{cfg.VIDEO_HEIGHT}:force_original_aspect_ratio=decrease,pad={cfg.VIDEO_WIDTH}:{cfg.VIDEO_HEIGHT}:(ow-iw)/2:(oh-ih)/2,setpts=PTS-STARTPTS[{label}]",
-                ]
-                input_labels.append(label)
-
-            concat_in = "".join(f"[{l}]" for l in input_labels)
-            filter_parts.append(
-                f"{concat_in}concat=n={len(input_labels)}:v=1:a=0,format=yuv420p[video]"
-            )
-            video_inputs = " ".join(f"-i {c}" for c in broll_clips)
-            video_map = "[video]"
-
-        # Audio from TTS
-        filter_parts.append(f"[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[audio]")
-
-        # Burn captions
-        filter_parts.append(f"{video_map}[audio]overlay=0:0,subtitles={captions_path}[out]")
-
-        # Logo overlay if provided
-        if logo_path and os.path.exists(logo_path):
-            filter_parts.append(f"[out][2:v]overlay=W-w-20:H-h-20")
-
-        filter_complex = ";".join(filter_parts)
-
-        cmd = [
-            "ffmpeg",
-            "-y",
-            *(["-i"] + [broll_clips[0]] if broll_clips[0].startswith("color=") else
-              [item for pair in zip(["-i"] * len(broll_clips), broll_clips) for item in pair]),
-            "-i", audio_path,
-            *(["-i", logo_path] if logo_path and os.path.exists(logo_path) else []),
-            "-filter_complex", filter_complex,
-            "-map", "[out]",
-            "-c:v", "libx264",
-            "-preset", "fast",
-            "-crf", "23",
-            "-c:a", "aac",
-            "-shortest",
-            output_path,
-        ]
-
-        # Flatten cmd for subprocess
-        flat_cmd = []
-        for part in cmd:
-            if isinstance(part, list):
-                flat_cmd.extend(part)
-            else:
-                flat_cmd.append(part)
-
-        result = subprocess.run(
-            flat_cmd,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         if result.returncode != 0:
-            print(f"[render_video] ffmpeg error: {result.stderr}")
+            print(f"[render_video] ffmpeg error: {result.stderr[-1500:]}")
             return None
-
         print(f"[render_video] Saved video to {output_path}")
         return output_path
-
     except FileNotFoundError:
         print("[render_video] ffmpeg not found. Install ffmpeg and add to PATH.")
         return None
     except subprocess.TimeoutExpired:
-        print("[render_video] ffmpeg timed out after 5 minutes")
+        print("[render_video] ffmpeg timed out")
         return None
     except Exception as e:
         print(f"[render_video] Assembly failed: {e}")

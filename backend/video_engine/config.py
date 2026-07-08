@@ -2,7 +2,33 @@
 Video Engine Configuration
 Pulls from app core settings + env vars
 """
+import os
 from app.core.config import settings
+
+_NICHES_PATH = os.path.join(os.path.dirname(__file__), "config", "niches.yaml")
+
+# Fallback used if the YAML file or PyYAML is unavailable.
+_DEFAULT_NICHES = {
+    "course": {
+        "subreddits": ["realestateinvesting", "realestate", "investing", "landlord", "passive_income"],
+        "seed_phrases": ["section 8 investing", "rental property cash flow", "real estate passive income"],
+        "tiktok_category": "business",
+        "broll_keywords": ["real estate", "rental property", "money", "success"],
+    },
+}
+
+
+def load_niches() -> dict:
+    """Load the niche seed config, falling back to sane defaults."""
+    try:
+        import yaml
+        with open(_NICHES_PATH, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+        if isinstance(data, dict) and data:
+            return data
+    except Exception as e:
+        print(f"[video config] using default niches ({e})")
+    return _DEFAULT_NICHES
 
 
 class VideoEngineConfig:

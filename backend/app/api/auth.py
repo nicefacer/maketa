@@ -13,7 +13,6 @@ class RegisterRequest(BaseModel):
     email: str = Field(..., min_length=1)
     password: str = Field(..., min_length=8)
     name: str = Field(..., min_length=1)
-    role: str = "user"
 
 
 class LoginRequest(BaseModel):
@@ -41,7 +40,7 @@ async def require_admin(user: Dict = Depends(get_current_user)):
 
 @router.post("/register")
 async def register(req: RegisterRequest):
-    result = await AuthService.register(req.email, req.password, req.name, req.role)
+    result = await AuthService.register(req.email, req.password, req.name)
     if not result:
         raise HTTPException(status_code=409, detail="Email already registered")
     return result

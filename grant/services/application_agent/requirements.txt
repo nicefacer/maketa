@@ -1,0 +1,7 @@
+playwright==1.*
+browser-use==0.1.*
+pypdf==5.*
+pdfrw==0.4
+psycopg2-binary==2.9.*
+anthropic==0.34.*
+python-dotenv==1.*

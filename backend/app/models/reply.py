@@ -29,7 +29,7 @@ class Reply(BaseModel):
     id: uuid.UUID
     lead_id: uuid.UUID
     project_id: uuid.UUID
-    original_email_id: uuid.UUID
+    original_email_id: Optional[uuid.UUID]
     reply_content: str
     received_at: datetime
     tag: Optional[ReplyTag]

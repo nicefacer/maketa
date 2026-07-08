@@ -4,7 +4,7 @@ An automated lead generation and email outreach platform using ScrapeGraphAI, de
 
 ## Features
 
-- **Lead Scraping**: Scrape leads from multiple public sources (LinkedIn, Reddit, BiggerPockets, YouTube, etc.)
+- **Prompt-driven lead discovery**: By default the admin only writes a campaign prompt (niche/industry); the engine discovers **US** sources itself (LLM-built queries → self-hosted SearXNG or keyless DuckDuckGo → US-domain filter) and scrapes them with ScrapeGraphAI. Admins can optionally tick a box to supply specific URLs instead.
 - **AI Personalization**: Generate personalized emails using Claude or OpenAI GPT-4
 - **Email Sequences**: Automated 6-email follow-up sequences with timing
 - **Throttled Sending**: 200-390 emails/day over 12 hours with randomized intervals
@@ -37,10 +37,16 @@ An automated lead generation and email outreach platform using ScrapeGraphAI, de
 - Node.js 18 or higher
 - PostgreSQL 15+
 - Redis server
-- API keys for:
-  - ScrapeGraphAI
-  - Anthropic Claude or OpenAI
-  - SMTP email provider
+- One LLM API key (Anthropic Claude **or** OpenAI) — used by both the open-source
+  ScrapeGraphAI extractor and email personalization
+- Webmail SMTP + IMAP credentials
+- Self-hosted open-source services (all free, run yourself — no SaaS keys):
+  - **Reacher** backend for mailbox verification (`REACHER_API_URL`)
+  - **Postiz** for video distribution (`POSTIZ_API_URL`, bundled in docker-compose)
+
+> Everything here is open-source and self-hosted. ScrapeGraphAI is the OSS library
+> (not the hosted API), Reacher is the OSS backend, and Postiz is self-hosted. There
+> is no ScrapeGraphAI or ZeroBounce API key.
 
 ## Installation
 
@@ -67,23 +73,39 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edit `.env` with your configuration:
+Edit `.env` with your configuration (see `.env.example` for the full list):
 ```env
 DATABASE_URL=postgresql://user:password@localhost:5432/s8_outreach
 REDIS_URL=redis://localhost:6379
-SCRAPEGRAPH_API_KEY=your_key_here
 ANTHROPIC_API_KEY=your_key_here
+# Outbound mail
 SMTP_HOST=smtp.yourwebmail.com
 SMTP_PORT=587
 SMTP_USER=your@email.com
 SMTP_PASSWORD=your_password
+SMTP_FROM_NAME=Your Name
+# Inbound mail — required for reply detection / follow-up handoff
+IMAP_HOST=imap.yourwebmail.com
+IMAP_PORT=993
+IMAP_USER=your@email.com
+IMAP_PASSWORD=your_password
+# Admin bootstrap — this account is promoted to admin on startup
+ADMIN_EMAIL=admin@yourdomain.com
+ADMIN_PASSWORD=change-me
 ```
 
 5. Set up the database:
 ```bash
 psql -U postgres -c "CREATE DATABASE s8_outreach;"
 psql -U postgres -d s8_outreach -f schema.sql
+# For an existing database created before this rework, also run:
+psql -U postgres -d s8_outreach -f migrations/001_rework.sql
 ```
+
+> **First login:** open the frontend and use **Create account** — the first account
+> created (or the `ADMIN_EMAIL`/`ADMIN_PASSWORD` pair) becomes the admin. Only an
+> admin can create, start, pause, stop or delete projects. All API routes require a
+> bearer token; the frontend handles this automatically after login.
 
 ### Frontend Setup
 
@@ -198,13 +220,30 @@ The system tracks where each lead came from and which sources generate the best 
 
 ## Email Sequences
 
-The system uses a 6-email sequence:
+The system uses a 6-email sequence, driven automatically by the Celery beat
+scheduler (no manual triggering needed once a project is `active`):
 1. **Day 0**: Personalized intro with soft CTA
 2. **Day 3**: Value email - ROI math
 3. **Day 6**: Objection handler - safety concerns
 4. **Day 10**: Social proof - student success
 5. **Day 14**: Urgency - cohort closing
 6. **Day 21**: Breakup email
+
+Timing is measured from each lead's previous send. A lead is removed from the
+sequence automatically when they **reply** (moved to the manual follow-up queue),
+**unsubscribe**, **bounce**, or **convert** (via the `/webhooks/purchase` webhook).
+
+### How the automation runs
+
+The Celery beat schedule (`app/tasks.py`) drives everything on a loop:
+- **Send** — every 15 min, each active project sends only its *due* slice, sized to
+  spread `daily_email_volume` evenly across the sending window (respects the daily
+  cap, sending window, suppression list, and auto-pauses at the bounce threshold).
+- **Scrape** — every 6 hours for active email projects.
+- **Replies** — IMAP inbox polled every 10 min; matched replies are recorded and the
+  lead is handed to manual follow-up.
+- **Stats** — rolled up every 30 min for the dashboards.
+- **Video** — the faceless-video pipeline + feedback loop run nightly for video/hybrid projects.
 
 ## Development
 
@@ -246,7 +285,7 @@ frontend/
 - [ ] Set up production Redis server
 - [ ] Configure production environment variables
 - [ ] Set up webmail SMTP credentials
-- [ ] Obtain API keys (ScrapeGraphAI, Claude/OpenAI)
+- [ ] Obtain one LLM key (Claude/OpenAI) and stand up self-hosted Reacher + Postiz
 - [ ] Configure DNS records (SPF, DKIM, DMARC)
 - [ ] Implement email warm-up protocol
 

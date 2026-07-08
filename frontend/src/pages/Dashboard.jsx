@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { projectsAPI, metricsAPI } from '../services/api'
-import { Plus, Play, Pause, Square, Trash2, BarChart3, Video, Mail } from 'lucide-react'
+import { projectsAPI, metricsAPI, getStoredUser, logout } from '../services/api'
+import { Plus, Play, Pause, Square, Trash2, BarChart3, Video, Mail, LogOut, Landmark } from 'lucide-react'
 
 export default function Dashboard() {
   const navigate = useNavigate()
@@ -9,6 +9,8 @@ export default function Dashboard() {
   const [dashboardMetrics, setDashboardMetrics] = useState({})
   const [loading, setLoading] = useState(true)
   const [showCreate, setShowCreate] = useState(false)
+  const [createError, setCreateError] = useState('')
+  const [creating, setCreating] = useState(false)
   const [filter, setFilter] = useState('all')
   const [form, setForm] = useState({
     name: '',
@@ -22,6 +24,9 @@ export default function Dashboard() {
     voice_id: 'en-US-JennyNeural',
     daily_video_target: 1,
     created_by: '',
+    physical_address: '',
+    provide_urls: false,
+    manual_urls: '',
     enable_calcom: false,
     enable_whatsapp: false,
   })
@@ -54,6 +59,24 @@ export default function Dashboard() {
 
   const handleCreate = async (e) => {
     e.preventDefault()
+    setCreateError('')
+
+    // Explicit validation so the button is never a silent no-op
+    const missing = []
+    if (!form.name?.trim()) missing.push('Project Name')
+    if (!form.created_by?.trim()) missing.push('Your Email')
+    if (form.project_type === 'email' || form.project_type === 'hybrid') {
+      if (!form.campaign_prompt?.trim()) missing.push('Campaign Prompt')
+      if (!form.physical_address?.trim()) missing.push('Physical Mailing Address')
+      const v = Number(form.daily_email_volume)
+      if (!(v >= 200 && v <= 390)) missing.push('Emails/Day (200–390)')
+    }
+    if (missing.length) {
+      setCreateError('Please fill in: ' + missing.join(', '))
+      return
+    }
+
+    setCreating(true)
     try {
       const payload = { ...form }
       if (form.project_type === 'video') {
@@ -70,12 +93,34 @@ export default function Dashboard() {
         delete payload.voice_id
         delete payload.daily_video_target
       }
+      if (form.project_type === 'video') {
+        delete payload.physical_address
+      }
+      // Sources: default is prompt-driven US discovery (empty config).
+      // If the admin ticked "provide URLs", build a manual source config.
+      if (form.project_type !== 'video') {
+        if (form.provide_urls && form.manual_urls.trim()) {
+          const urls = form.manual_urls.split('\n').map((u) => u.trim()).filter(Boolean)
+          payload.sources_config = [{ source_type: 'manual', urls, prompt: form.campaign_prompt }]
+        } else {
+          payload.sources_config = []
+        }
+      }
+      delete payload.provide_urls
+      delete payload.manual_urls
       const res = await projectsAPI.create(payload)
       setShowCreate(false)
       const target = form.project_type === 'video' ? `/videos/${res.data.id}` : `/project/${res.data.id}`
       navigate(target)
     } catch (error) {
       console.error('Error creating project:', error)
+      const d = error.response?.data?.detail
+      const msg = Array.isArray(d)
+        ? d.map(e => `${(e.loc || []).slice(-1)[0] || 'field'}: ${e.msg}`).join('; ')
+        : (d || error.message || 'Failed to create project. Please try again.')
+      setCreateError(msg)
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -109,14 +154,27 @@ export default function Dashboard() {
     <div className="container mx-auto px-4 py-8">
       <div className="flex justify-between items-center mb-8">
         <h1 className="text-3xl font-bold">S8 Outreach Engine</h1>
-        <div className="flex gap-3">
+        <div className="flex gap-3 items-center">
+          {getStoredUser() && (
+            <span className="text-sm text-gray-500 mr-1">
+              {getStoredUser().email}
+              <span className="ml-1 px-2 py-0.5 rounded bg-gray-100 text-gray-600 text-xs">{getStoredUser().role}</span>
+            </span>
+          )}
           <button onClick={() => navigate('/videos')} className="flex items-center gap-2 bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700">
             <Video size={20} />
             Video Projects
           </button>
-          <button onClick={() => setShowCreate(true)} className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">
+          <button onClick={() => navigate('/grants')} className="flex items-center gap-2 bg-emerald-600 text-white px-4 py-2 rounded-lg hover:bg-emerald-700">
+            <Landmark size={20} />
+            Funding
+          </button>
+          <button onClick={() => { setCreateError(''); setShowCreate(true) }} className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">
             <Plus size={20} />
             New Project
+          </button>
+          <button onClick={logout} className="flex items-center gap-2 text-gray-600 px-3 py-2 rounded-lg hover:bg-gray-100" title="Log out">
+            <LogOut size={20} />
           </button>
         </div>
       </div>
@@ -236,10 +294,10 @@ export default function Dashboard() {
 
       {/* Create Project Modal */}
       {showCreate && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl p-8 w-full max-w-lg mx-4">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl p-8 w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <h2 className="text-xl font-semibold mb-6">Create New Project</h2>
-            <form onSubmit={handleCreate}>
+            <form onSubmit={handleCreate} noValidate>
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Project Name</label>
@@ -272,7 +330,25 @@ export default function Dashboard() {
                       <textarea required rows={3} value={form.campaign_prompt}
                         onChange={(e) => setForm({ ...form, campaign_prompt: e.target.value })}
                         className="w-full border rounded-lg px-3 py-2"
-                        placeholder="Describe your target audience..." />
+                        placeholder="e.g. Aspiring US-based Section 8 real estate investors looking for passive income" />
+                      <p className="text-xs text-gray-400 mt-1">
+                        By default the engine finds US sources from this prompt — no URLs needed.
+                      </p>
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-3">
+                        <input type="checkbox" id="provide-urls" checked={form.provide_urls}
+                          onChange={(e) => setForm({ ...form, provide_urls: e.target.checked })} className="w-4 h-4" />
+                        <label htmlFor="provide-urls" className="text-sm font-medium text-gray-700">
+                          Provide specific URLs to scrape instead
+                        </label>
+                      </div>
+                      {form.provide_urls && (
+                        <textarea rows={4} value={form.manual_urls}
+                          onChange={(e) => setForm({ ...form, manual_urls: e.target.value })}
+                          className="w-full border rounded-lg px-3 py-2 mt-2 font-mono text-xs"
+                          placeholder={"One URL per line, e.g.\nhttps://www.reddit.com/r/realestateinvesting/\nhttps://www.biggerpockets.com/forums/"} />
+                      )}
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                       <div>
@@ -301,6 +377,16 @@ export default function Dashboard() {
                           onChange={(e) => setForm({ ...form, sending_window_end: e.target.value })}
                           className="w-full border rounded-lg px-3 py-2" />
                       </div>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Physical Mailing Address <span className="text-gray-400">(required — CAN-SPAM)</span>
+                      </label>
+                      <input type="text" required value={form.physical_address}
+                        onChange={(e) => setForm({ ...form, physical_address: e.target.value })}
+                        className="w-full border rounded-lg px-3 py-2"
+                        placeholder="123 Main St, Suite 100, City, ST 12345" />
+                      <p className="text-xs text-gray-400 mt-1">Appears in every email footer. Sending is blocked without it.</p>
                     </div>
                     <div className="flex items-center gap-3">
                       <input type="checkbox" id="enable-calcom" checked={form.enable_calcom}
@@ -347,11 +433,18 @@ export default function Dashboard() {
                   </>
                 )}
               </div>
+              {createError && (
+                <div className="mt-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+                  {createError}
+                </div>
+              )}
               <div className="flex justify-end gap-3 mt-6">
                 <button type="button" onClick={() => setShowCreate(false)}
                   className="px-4 py-2 text-gray-600 hover:text-gray-800">Cancel</button>
-                <button type="submit"
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">Create Project</button>
+                <button type="submit" disabled={creating}
+                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60">
+                  {creating ? 'Creating…' : 'Create Project'}
+                </button>
               </div>
             </form>
           </div>

@@ -7,6 +7,44 @@ const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
+// Attach the bearer token to every request
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('token')
+  if (token) config.headers.Authorization = `Bearer ${token}`
+  return config
+})
+
+// On auth failure, clear the session and bounce to login
+api.interceptors.response.use(
+  (res) => res,
+  (error) => {
+    if (error.response && error.response.status === 401) {
+      localStorage.removeItem('token')
+      localStorage.removeItem('user')
+      if (!window.location.pathname.startsWith('/login')) {
+        window.location.href = '/login'
+      }
+    }
+    return Promise.reject(error)
+  }
+)
+
+export const authAPI = {
+  login: (email, password) => api.post('/api/auth/login', { email, password }),
+  register: (email, password, name) => api.post('/api/auth/register', { email, password, name }),
+  me: () => api.get('/api/auth/me'),
+}
+
+export function getStoredUser() {
+  try { return JSON.parse(localStorage.getItem('user') || 'null') } catch { return null }
+}
+
+export function logout() {
+  localStorage.removeItem('token')
+  localStorage.removeItem('user')
+  window.location.href = '/login'
+}
+
 export const projectsAPI = {
   getAll: () => api.get('/api/projects'),
   get: (id) => api.get(`/api/projects/${id}`),
@@ -67,10 +105,8 @@ export const configAPI = {
 }
 
 export const socialAPI = {
-  getAccounts: (projectId) => api.get(`/api/projects/${projectId}/social/accounts`),
-  connect: (projectId, data) => api.post(`/api/projects/${projectId}/social/connect`, data),
-  disconnect: (projectId, accountId) => api.delete(`/api/projects/${projectId}/social/accounts/${accountId}`),
-  post: (projectId, videoId) => api.post(`/api/projects/${projectId}/social/post?video_id=${videoId}`),
+  // Distribution is via self-hosted Postiz; this verifies the round-trip.
+  testPost: (projectId, videoId) => api.post(`/api/projects/${projectId}/social/test-post${videoId ? `?video_id=${videoId}` : ''}`),
 }
 
 export const videosAPI = {
@@ -81,6 +117,17 @@ export const videosAPI = {
   get: (projectId, videoId) => api.get(`/api/projects/${projectId}/videos/${videoId}`),
   getPerformance: (projectId, videoId) => api.get(`/api/projects/${projectId}/videos/${videoId}/performance`),
   generate: (projectId) => api.post(`/api/projects/${projectId}/videos/generate`),
+  health: () => api.get('/api/videos/health'),
+  renderSample: (projectId, post = false) => api.post(`/api/projects/${projectId}/videos/render-sample?post=${post}`),
+}
+
+export const grantsAPI = {
+  sources: () => api.get('/api/grants/sources'),
+  search: (data) => api.post('/api/grants/search', data),
+  list: (params) => api.get('/api/grants', { params }),
+  latestSearch: () => api.get('/api/grants/searches/latest'),
+  update: (id, data) => api.put(`/api/grants/${encodeURIComponent(id)}`, data),
+  detail: (id, refresh = false) => api.get(`/api/grants/${encodeURIComponent(id)}/detail`, { params: { refresh } }),
 }
 
 export default api

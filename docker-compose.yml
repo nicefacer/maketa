@@ -11,7 +11,12 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./backend/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+      - ./backend/schema.sql:/docker-entrypoint-initdb.d/00_schema.sql
+      - ./backend/migrations/001_rework.sql:/docker-entrypoint-initdb.d/01_rework.sql
+      - ./backend/migrations/002_postiz_db.sql:/docker-entrypoint-initdb.d/02_postiz_db.sql
+      - ./backend/migrations/003_video_hardening.sql:/docker-entrypoint-initdb.d/03_video_hardening.sql
+      - ./backend/migrations/004_grants.sql:/docker-entrypoint-initdb.d/04_grants.sql
+      - ./backend/migrations/005_grant_detail.sql:/docker-entrypoint-initdb.d/05_grant_detail.sql
     restart: unless-stopped
 
   redis:
@@ -30,6 +35,9 @@ services:
       - "8000:8000"
     env_file:
       - ./backend/.env
+    environment:
+      # Use the bundled self-hosted SearXNG for source discovery
+      SEARXNG_URL: "http://searxng:8080"
     depends_on:
       - postgres
       - redis
@@ -42,6 +50,8 @@ services:
     command: celery -A app.celery_app worker --loglevel=info
     env_file:
       - ./backend/.env
+    environment:
+      SEARXNG_URL: "http://searxng:8080"
     depends_on:
       - postgres
       - redis
@@ -54,9 +64,22 @@ services:
     command: celery -A app.celery_app beat --loglevel=info
     env_file:
       - ./backend/.env
+    environment:
+      SEARXNG_URL: "http://searxng:8080"
     depends_on:
       - postgres
       - redis
+    restart: unless-stopped
+
+  # Self-hosted open-source metasearch used for prompt-driven source discovery.
+  searxng:
+    image: searxng/searxng:latest
+    environment:
+      SEARXNG_BASE_URL: "http://localhost:8081/"
+    volumes:
+      - ./docker/searxng:/etc/searxng
+    ports:
+      - "8081:8080"
     restart: unless-stopped
 
   frontend:
@@ -71,6 +94,38 @@ services:
       - backend
     restart: unless-stopped
 
+  # Self-hosted, open-source Postiz for video distribution (spec: pinned v2.11.3).
+  # Reuses the shared Postgres (separate 'postiz' DB) and Redis. After first boot,
+  # open http://localhost:5000, connect your social channels, then copy each
+  # channel's integration id into POSTIZ_INTEGRATION_IDS in backend/.env, and the
+  # instance API key into POSTIZ_API_KEY / POSTIZ_API_URL=http://postiz:5000.
+  postiz:
+    image: ghcr.io/gitroomhq/postiz-app:v2.11.3
+    environment:
+      MAIN_URL: "http://localhost:5000"
+      FRONTEND_URL: "http://localhost:5000"
+      NEXT_PUBLIC_BACKEND_URL: "http://localhost:5000/api"
+      JWT_SECRET: "change-me-postiz-secret"
+      DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/postiz"
+      REDIS_URL: "redis://redis:6379"
+      STORAGE_PROVIDER: "local"
+      UPLOAD_DIRECTORY: "/uploads"
+      NEXT_PUBLIC_UPLOAD_DIRECTORY: "/uploads"
+      # Public-API request cap per hour (self-hosted default is low, ~30). We post
+      # only a few videos/day so this is generous headroom; raise if you scale up.
+      API_LIMIT: "100"
+    ports:
+      - "5000:5000"
+    volumes:
+      - postiz_config:/config
+      - postiz_uploads:/uploads
+    depends_on:
+      - postgres
+      - redis
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   redis_data:
+  postiz_config:
+  postiz_uploads:

@@ -107,20 +107,20 @@ class MetricsService:
         Get timeline data for the last N days
         """
         query = """
-            SELECT 
+            SELECT
                 DATE(el.sent_at) as date,
                 COUNT(*) as emails_sent,
                 SUM(CASE WHEN el.opened = true THEN 1 ELSE 0 END) as opens,
                 SUM(CASE WHEN el.clicked = true THEN 1 ELSE 0 END) as clicks,
                 SUM(CASE WHEN el.replied = true THEN 1 ELSE 0 END) as replies
             FROM email_logs el
-            WHERE el.project_id = $1 
-                AND el.sent_at >= NOW() - INTERVAL '{days} days'
+            WHERE el.project_id = $1
+                AND el.sent_at >= NOW() - make_interval(days => $2)
             GROUP BY DATE(el.sent_at)
             ORDER BY date DESC
         """
-        
-        rows = await db.fetch(query, project_id)
+
+        rows = await db.fetch(query, project_id, days)
         return [dict(row) for row in rows]
     
     @staticmethod

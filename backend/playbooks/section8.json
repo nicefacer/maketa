@@ -1,0 +1,50 @@
+{
+  "name": "Section 8 Cohort — Lead Nurture",
+  "project_type": "hybrid",
+  "video_niche": "section8 real estate landlord",
+  "target_platforms": "tiktok,instagram,youtube",
+  "daily_email_volume": 200,
+  "sending_window_start": "09:00",
+  "sending_window_end": "21:00",
+  "physical_address": "",
+  "campaign_prompt": "Find US-based aspiring and new real estate investors and small landlords interested in Section 8 rentals and passive income — people asking questions about getting started, guaranteed rent, tenant screening, or building rental cash flow while keeping a day job. Capture full name and any public contact email.",
+  "us_domain_allowlist": "biggerpockets.com,zillow.com,realtor.com,meetup.com,reddit.com",
+  "video_hooks": [
+    "Section 8 pays slow? Here's the real timeline.",
+    "The government guarantees the rent — here's how that actually works.",
+    "The 3 rookie mistakes that kill Section 8 cash flow.",
+    "How a nurse replaced part of her income with one rental."
+  ],
+  "email_templates": [
+    {
+      "email_number": 1,
+      "subject": "Your Section 8 Starter Kit",
+      "body": "Hi {name},\n\nThanks for grabbing the Section 8 Starter Kit — the checklist is on its way.\n\nQuick note on {context}: most people think Section 8 is complicated or slow. It has a process, but once you know the steps it's one of the most reliable ways to build rental cash flow.\n\nOver the next few emails I'll break down how it actually works — no fluff.{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 2,
+      "subject": "The real timeline on Section 8 rent",
+      "body": "Hi {name},\n\nThe biggest myth: \"Section 8 pays slow.\" In practice, once a unit is approved and leased, the housing-authority portion is one of the most dependable payments a landlord can get.\n\nThe delays people complain about almost always come from skipping steps in setup — which is exactly what the training fixes.{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 3,
+      "subject": "\"Isn't Section 8 risky?\"",
+      "body": "Hi {name},\n\nFair question. The risk isn't Section 8 itself — it's doing it without a system: wrong market, weak screening, or a unit that fails inspection.\n\nGet those right and it's often steadier than a standard rental, because a large share of the rent is backed by the program.\n\nThat setup is what we walk through step by step.{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 4,
+      "subject": "One property, one steady check",
+      "body": "Hi {name},\n\nA lot of people start the same way you might: one property, a day job, and not much spare time.\n\nThe ones who do well don't rush — they follow the process, screen carefully, and let the cash flow build. No hype and no guarantees, just a repeatable approach.\n\nI can show you that same framework.{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 5,
+      "subject": "Founding cohort — {context}",
+      "body": "Hi {name},\n\nI'm opening a small founding cohort and keeping it intentionally tiny so I can work closely with each person.\n\nFounding members get a lower price in exchange for feedback and a testimonial. If you've been thinking about getting started with Section 8, this is a good moment.{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 6,
+      "subject": "Should I take you off the list?",
+      "body": "Hi {name},\n\nThis is my last email about the Section 8 training.\n\nI've shared the starter kit, the real timeline, and the founding cohort. If it's for you, I'd love to have you in. If not, no worries — I'll stop here.\n\nEither way, good luck with your investing.{booking_line}\n\n{from_name}"
+    }
+  ]
+}

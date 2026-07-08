@@ -1,0 +1,48 @@
+{
+  "name": "AI x Crypto x TradFi News — Growth",
+  "project_type": "video",
+  "video_niche": "news ai crypto blockchain tradfi",
+  "target_platforms": "tiktok,youtube,instagram,x",
+  "daily_video_target": 3,
+  "voice_id": "en-US-JennyNeural",
+  "campaign_prompt": "Find US-based retail investors and builders interested in AI, crypto, blockchain, and fintech news who might subscribe to a daily brief. Capture full name and any public contact email.",
+  "us_domain_allowlist": "reddit.com,news.ycombinator.com",
+  "video_hooks": [
+    "3 things in crypto today, in 30 seconds.",
+    "AI just moved a market and nobody's talking about it.",
+    "Wall Street and crypto collided today — here's what happened.",
+    "The one story in finance you can't miss today."
+  ],
+  "email_templates": [
+    {
+      "email_number": 1,
+      "subject": "You're in — here's the deal",
+      "body": "Hi {name},\n\nWelcome aboard. Every day you'll get the most important stories across AI, crypto, blockchain, and traditional finance — explained clearly, in about a minute.\n\nNo jargon, no noise, just the convergence that's actually moving markets.\n\nYour first brief lands tomorrow.{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 2,
+      "subject": "Today at the AI x crypto x finance crossroads",
+      "body": "Hi {name},\n\nHere's the idea: AI, crypto, and Wall Street used to be separate worlds. They aren't anymore — and the people who see the overlap early tend to move first.\n\nThat's what we track for you daily, in plain language.\n\nKeep an eye on your inbox each morning.{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 3,
+      "subject": "Why one brief instead of ten tabs",
+      "body": "Hi {name},\n\nMost people follow five newsletters, three feeds, and still feel behind. The point of this one is the opposite: read one thing, feel caught up.\n\nIf a story matters across AI, crypto, or TradFi, you'll see it here first.{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 4,
+      "subject": "What readers do with the daily brief",
+      "body": "Hi {name},\n\nReaders use the brief to spot the story before it's everywhere — a funding round, a policy shift, a model release that moves a sector.\n\nIf you ever want to go deeper on something, just reply and tell me what you're watching. I read everything.{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 5,
+      "subject": "Go deeper with us",
+      "body": "Hi {name},\n\nThe daily brief stays free. For readers who want more, we're opening a deeper tier — full breakdowns, data, and early access to what we're building.\n\nIf that's you, keep an eye out; I'll share it here first.{booking_line}\n\n{from_name}"
+    },
+    {
+      "email_number": 6,
+      "subject": "Still want the daily brief?",
+      "body": "Hi {name},\n\nI don't want to clutter your inbox. If the daily brief is still useful, you don't need to do anything — it'll keep coming.\n\nIf not, there's an unsubscribe link below and no hard feelings.\n\nEither way, thanks for reading.{booking_line}\n\n{from_name}"
+    }
+  ]
+}

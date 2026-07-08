@@ -1,0 +1,68 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CompanyProfile",
+  "description": "Structured profile extracted from codebase + website, used to match and pre-fill funding applications.",
+  "type": "object",
+  "required": ["legal_name", "entity_type", "summary", "focus_areas", "tech_stack"],
+  "properties": {
+    "legal_name": { "type": "string" },
+    "dba_names": { "type": "array", "items": { "type": "string" } },
+    "entity_type": {
+      "type": "string",
+      "enum": ["for_profit_llc", "for_profit_corp", "nonprofit_501c3", "sole_proprietor", "other"]
+    },
+    "uei": { "type": ["string", "null"], "description": "SAM.gov Unique Entity ID, if registered" },
+    "ein": { "type": ["string", "null"] },
+    "summary": { "type": "string", "description": "1-2 paragraph plain-language description of what the org does" },
+    "focus_areas": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "e.g. ['affordable housing education', 'local journalism', 'AI/automation tooling']"
+    },
+    "naics_codes": { "type": "array", "items": { "type": "string" } },
+    "tech_stack": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Languages/frameworks detected in the codebase, used as an R&D/innovation signal for SBIR-style programs"
+    },
+    "products": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "url": { "type": "string" }
+        }
+      }
+    },
+    "traction_metrics": {
+      "type": "object",
+      "description": "Free-form proof points found on the site (student counts, portfolio size, audience size, etc.)"
+    },
+    "geography": {
+      "type": "object",
+      "properties": {
+        "hq_country": { "type": "string" },
+        "hq_state": { "type": "string" },
+        "operating_regions": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "eligibility_flags": {
+      "type": "object",
+      "properties": {
+        "minority_owned": { "type": "boolean" },
+        "woman_owned": { "type": "boolean" },
+        "veteran_owned": { "type": "boolean" },
+        "rural": { "type": "boolean" },
+        "has_fiscal_sponsor": { "type": "boolean" }
+      }
+    },
+    "source_urls": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Website pages and repo paths this profile was built from, for traceability"
+    },
+    "generated_at": { "type": "string", "format": "date-time" }
+  }
+}

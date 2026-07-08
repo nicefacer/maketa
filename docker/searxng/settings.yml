@@ -1,0 +1,15 @@
+# Minimal SearXNG config for the discovery engine.
+# Merges with SearXNG defaults; only overrides what we need (JSON API + no limiter).
+use_default_settings: true
+
+server:
+  secret_key: "change-me-searxng-secret"
+  limiter: false
+  image_proxy: false
+
+search:
+  # JSON format is disabled by default — the discovery service needs it.
+  formats:
+    - html
+    - json
+  default_lang: "en-US"

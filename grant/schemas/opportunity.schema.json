@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Opportunity",
+  "description": "One funding opportunity as it moves through discovery -> review -> application -> follow-up.",
+  "type": "object",
+  "required": ["opportunity_id", "source", "title", "status"],
+  "properties": {
+    "opportunity_id": { "type": "string", "description": "Stable ID, e.g. Grants.gov opportunityId or a hash of source+url" },
+    "source": {
+      "type": "string",
+      "enum": ["grants_gov", "sam_gov_assistance", "sbir_gov", "state_program", "foundation", "other"]
+    },
+    "title": { "type": "string" },
+    "agency_or_funder": { "type": "string" },
+    "url": { "type": "string" },
+    "description_raw": { "type": "string" },
+    "posted_date": { "type": ["string", "null"], "format": "date" },
+    "close_date": { "type": ["string", "null"], "format": "date" },
+    "award_floor": { "type": ["number", "null"] },
+    "award_ceiling": { "type": ["number", "null"] },
+    "eligibility_text_raw": { "type": "string" },
+    "eligible_for_for_profit": { "type": ["boolean", "null"], "description": "Hard filter set by Stage 2 before it ever reaches a human" },
+    "match_score": { "type": "number", "description": "0-1 cosine similarity / re-rank score against company_profile" },
+    "match_rationale": { "type": "string", "description": "LLM-written 2-3 sentence why-this-fits explanation" },
+    "status": {
+      "type": "string",
+      "enum": [
+        "discovered",
+        "pending_human_review",
+        "rejected_by_human",
+        "approved_for_application",
+        "application_in_progress",
+        "application_submitted",
+        "awaiting_response",
+        "awarded",
+        "declined",
+        "next_round_watch"
+      ]
+    },
+    "human_notes": { "type": "string" },
+    "required_answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "question_hash": { "type": "string" },
+          "question_text": { "type": "string" },
+          "answer_text": { "type": "string" },
+          "provided_by": { "type": "string", "enum": ["human", "profile_autofill"] }
+        }
+      }
+    },
+    "submitted_at": { "type": ["string", "null"], "format": "date-time" },
+    "typical_reopen_cadence": { "type": ["string", "null"], "enum": ["annual", "quarterly", "rolling", "unknown"] },
+    "first_seen_at": { "type": "string", "format": "date-time" },
+    "last_seen_at": { "type": "string", "format": "date-time" }
+  }
+}

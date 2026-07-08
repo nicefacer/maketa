@@ -1,0 +1,59 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: grantpipeline-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: grantpipeline
+      POSTGRES_USER: grantpipeline
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: grantpipeline-qdrant
+    restart: unless-stopped
+    volumes:
+      - qdrant_data:/qdrant/storage
+    ports:
+      - "6333:6333"
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n
+    container_name: grantpipeline-n8n
+    restart: unless-stopped
+    environment:
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=postgres
+      - DB_POSTGRESDB_DATABASE=grantpipeline
+      - DB_POSTGRESDB_USER=grantpipeline
+      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD:-changeme}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:-changeme}
+    depends_on:
+      - postgres
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./services/followup_agent/workflows:/data/shared
+    ports:
+      - "5678:5678"
+
+  review-dashboard:
+    build: ./services/review_dashboard
+    container_name: grantpipeline-review
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=postgresql://grantpipeline:${POSTGRES_PASSWORD:-changeme}@postgres:5432/grantpipeline
+    depends_on:
+      - postgres
+    ports:
+      - "8501:8501"
+
+volumes:
+  postgres_data:
+  qdrant_data:
+  n8n_data:
